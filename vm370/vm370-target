@@ -13,12 +13,13 @@
 # It prints the published ports as export lines. cmd runs herccontrol inside
 # the instance with the arguments given. down shuts CP down cleanly, then
 # stops the container. Everything runs on this host under Docker, the ports
-# on 127.0.0.1.
+# on 127.0.0.1. --wait SEC is the idle time per stage: herccontrol's -t
+# restarts on every new console line.
 
 set -euo pipefail
 
 IMAGE=rosspatterson/vm370:1.6.12
-LABEL=io.mvslovers.target
+LABEL=io.mvslovers.vm370
 PREFIX=vm370-
 
 die() { echo "vm370-target: $*" >&2; exit 1; }
@@ -112,7 +113,7 @@ cmd_up() {
     # startup line.
     stage="Hercules startup"
     [ "$(left)" -gt 0 ] || fail
-    docker exec "$c" herccontrol "q cpu" -w "HHCAO001I" -t "$(left)" >&2 || fail
+    docker exec "$c" herccontrol "devlist" -w "HHCAO001I" -t "$(left)" >&2 || fail
 
     stage="IPL"
     [ "$(left)" -gt 0 ] || fail
@@ -151,7 +152,8 @@ cmd_down() {
     c=$(cname "$name")
     exists "$c" || die "no instance $name"
     if running "$c"; then
-        docker exec "$c" herccontrol "/logon operator operator" -w "RECONNECTED AT" -t 60 >&2 \
+        docker exec "$c" herccontrol "/#cp disc" -w "^VM/370 Online" -t 30 >&2 \
+            && docker exec "$c" herccontrol "/logon operator operator" -w "RECONNECTED AT" -t 60 >&2 \
             && docker exec "$c" herccontrol "/shutdown" -w "HHCCP011I" -t 120 >&2 \
             || clean=0
         docker stop -t 3 "$c" >/dev/null 2>&1 || true
@@ -170,8 +172,8 @@ cmd_list() {
     local now
     now=$(date +%s)
     printf '%-20s %-9s %7s  %s\n' NAME STATE AGE_MIN OWNER
-    docker ps -a --filter "label=$LABEL" --filter "ancestor=$IMAGE" \
-        --format '{{.Label "io.mvslovers.target"}} {{.State}} {{.Label "io.mvslovers.target.created"}} {{.Label "io.mvslovers.target.owner"}}' \
+    docker ps -a --filter "label=$LABEL" \
+        --format "{{.Label \"$LABEL\"}} {{.State}} {{.Label \"$LABEL.created\"}} {{.Label \"$LABEL.owner\"}}" \
         | while read -r name state created owner; do
             printf '%-20s %-9s %7s  %s\n' "$name" "$state" \
                 "$(( (now - ${created:-$now}) / 60 ))" "$owner"
@@ -190,12 +192,12 @@ cmd_reap() {
     while read -r name created; do
         [ -n "$name" ] || continue
         if [ $(( (now - ${created:-0}) / 60 )) -ge "$older" ]; then
-            cmd_down "$name" || true
+            (cmd_down "$name") || true
             echo "vm370-target: reaped $name" >&2
             n=$((n + 1))
         fi
-    done < <(docker ps -a --filter "label=$LABEL" --filter "ancestor=$IMAGE" \
-        --format '{{.Label "io.mvslovers.target"}} {{.Label "io.mvslovers.target.created"}}')
+    done < <(docker ps -a --filter "label=$LABEL" \
+        --format "{{.Label \"$LABEL\"}} {{.Label \"$LABEL.created\"}}")
     echo "vm370-target: $n reaped (older than $older min)" >&2
 }
 

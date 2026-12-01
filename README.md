@@ -704,6 +704,8 @@ vm370/vm370-target reap [--older-than MIN]   # default 240 minutes
 127.0.0.1. `cmd` runs `herccontrol` inside the container with the arguments
 given, so a console command comes with its expected pattern (`-w`) and its
 timeout (`-t`); its exit status is `herccontrol`'s (1 on timeout).
+`--wait SEC` (default 120) is the idle time per stage: herccontrol's `-t`
+restarts on every new console line, so it does not bound the whole `up`.
 
 | Guest | Port | Use |
 |-------|------|-----|
@@ -729,8 +731,9 @@ of `/opt/hercules/vm370`; read them with
 `docker exec vm370-NAME cat /opt/hercules/vm370/io/print1.listing`.
 
 Users: `MAINTC`/`MAINTC` is the CMS user with the 191 A-disk read/write and
-is the one to log on with. `OPERATOR`/`OPERATOR` is the operator; `down` uses
-it. `MAINT`/`CPCMS` (system programmer, class E) is listed in the builder's
+is the one to log on with. `OPERATOR`/`OPERATOR` is the operator; `down`
+detaches a user still logged on (`#cp disc`), then logs `OPERATOR` on to shut
+CP down. `MAINT`/`CPCMS` (system programmer, class E) is listed in the builder's
 `sysprog.memo`, not used here. `CMSUSER` is in `hercules.conf`; its password
 is not checked.
 
@@ -754,10 +757,10 @@ Notes from the measurements behind this script:
   (exit 139); with the wait it ran in all three.
 - `down` shuts CP down (`HHCCP011I`) before the container is stopped; an
   unclean stop leaves `down` with exit status 1 after the removal.
-- `list` and `reap` see every instance of this image on the host, whoever
-  started it. The label is the one `mvsce-target` uses, so `mvsce-target
-  list` shows these too and `mvsce-target reap` would remove them. Run
-  `reap` only with the owners in mind.
+- The label is `io.mvslovers.vm370`, not the one `mvsce-target` uses, so
+  `mvsce-target` neither lists these instances nor reaps them. `list` and
+  `reap` see every instance with this label on the host, whoever started
+  it; run `reap` only with the owners in mind.
 - Only this host so far: `up` runs locally under Docker, with no `--host`.
 
 ## Build
