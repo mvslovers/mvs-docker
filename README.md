@@ -683,6 +683,83 @@ container's exit. The build shuts down that way too.
 - BREXX is `BREXX.V2R5M3.RXLIB`. A REXX `/*` comment in column 1 ends an
   in-stream `DD *`; use `DD DATA,DLM=@@`.
 
+## vm370
+
+`vm370/vm370-target` starts a disposable VM/370 Community Edition on this
+host, from `rosspatterson/vm370:1.6.12` (Docker Hub; source
+`RossPatterson/vm370_docker_builder`, Unlicense). The image is taken as is:
+its Hercules, its disks and its configuration (`hercules.conf` inside the
+image). It is for CMS work, not MVS; no MVS system runs in it.
+
+```sh
+vm370/vm370-target up [NAME] [--wait SEC]    # IPL, console freed; prints export lines
+vm370/vm370-target status NAME
+vm370/vm370-target cmd NAME <herccontrol arguments...>
+vm370/vm370-target down NAME                 # clean CP shutdown, then the container goes
+vm370/vm370-target list
+vm370/vm370-target reap [--older-than MIN]   # default 240 minutes
+```
+
+`up` prints `VM370_TARGET_NAME` and the host ports of 3270, 8038 and 3505 on
+127.0.0.1. `cmd` runs `herccontrol` inside the container with the arguments
+given, so a console command comes with its expected pattern (`-w`) and its
+timeout (`-t`); its exit status is `herccontrol`'s (1 on timeout).
+
+| Guest | Port | Use |
+|-------|------|-----|
+| 3270 | `CNSLPORT 3270` | TN3270 console |
+| 8038 | Hercules HTTP | `herccontrol`, the web console |
+| 3505 | `000C` | card reader, SOCKDEV ASCII |
+
+| Address | Device | Where it goes |
+|---------|--------|---------------|
+| `0009` | 3215-C console | the operator console, driven by `herccontrol` |
+| `000A` | 1052 typewriter | NOPROMPT, not published |
+| `000C` | 3505 reader, `localhost:3505` | card reader, SOCKDEV ASCII, `TRUNC EOF`; host port 3505 |
+| `000D` | 3525 punch | `/opt/hercules/vm370/io/punch.txt` (ASCII) |
+| `000E` | 1403 printer | `/opt/hercules/vm370/io/print1.listing` |
+| `000F` | 1403 printer | `/opt/hercules/vm370/io/print2.listing` |
+| `06A1`-`06A8` | 3350 | `vm50-1` to `vm50-8`, the system volumes |
+| `06B0`, `06B1` | 3350 | `vm50u0` (CMSUSER minidisks), `vm50u1` (empty) |
+| `09F0` | 3350 | `gccbrx.cckd`, GCCLIB and BREXX |
+| `0480`, `0481`, `0580`, `0581` | 3420 tape | defined, not used by the example |
+
+The punch and printer files are inside the container, in the `io` directory
+of `/opt/hercules/vm370`; read them with
+`docker exec vm370-NAME cat /opt/hercules/vm370/io/print1.listing`.
+
+Users: `MAINTC`/`MAINTC` is the CMS user with the 191 A-disk read/write and
+is the one to log on with. `OPERATOR`/`OPERATOR` is the operator; `down` uses
+it. `MAINT`/`CPCMS` (system programmer, class E) is listed in the builder's
+`sysprog.memo`, not used here. `CMSUSER` is in `hercules.conf`; its password
+is not checked.
+
+Example cycle. On the test host `up` took 6.6 to 7.4 s, and the logon reached
+`Ready;` about 2 s after it was sent.
+
+```sh
+eval "$(vm370/vm370-target up)"
+vm370/vm370-target cmd "$VM370_TARGET_NAME" "/logon maintc maintc" -w "^VM Community Edition" -t 60
+vm370/vm370-target cmd "$VM370_TARGET_NAME" "/" -w "^Ready;" -t 60
+vm370/vm370-target cmd "$VM370_TARGET_NAME" "/q cmslevel" -w "^Ready;" -t 60
+#  -> VM/370 CMS Community Edition Version 1 Release 1.2
+vm370/vm370-target cmd "$VM370_TARGET_NAME" "/logoff" -w "^VM/370 Online" -t 60
+vm370/vm370-target down "$VM370_TARGET_NAME"
+```
+
+Notes from the measurements behind this script:
+
+- IPL only after the CPU thread is up (`up` waits for `HHCAO001I`). An IPL
+  sent as soon as the HTTP port answers crashed Hercules in all three tries
+  (exit 139); with the wait it ran in all three.
+- `down` shuts CP down (`HHCCP011I`) before the container is stopped; an
+  unclean stop leaves `down` with exit status 1 after the removal.
+- `list` and `reap` see every instance of this image on the host, whoever
+  started it. The label is the one `mvsce-target` uses, so `mvsce-target
+  list` shows these too and `mvsce-target reap` would remove them. Run
+  `reap` only with the owners in mind.
+- Only this host so far: `up` runs locally under Docker, with no `--host`.
+
 ## Build
 
 `hercules`, `mvs-dev`, `mvsce` and `tk5` are built and published by GitHub
@@ -737,6 +814,7 @@ mvs-docker/
 ├── mvs-dev/           mvs-dev image (headless development container)
 ├── mvsce/             mvsce image (MVS/CE + UFSD + HTTPD + mvsMF + FTPD), mvsce-target
 ├── tk5/               tk5 image (TK5, minimal, + UFSD + HTTPD + mvsMF + FTPD via SMP)
+├── vm370/             vm370-target (VM/370 CE from rosspatterson/vm370, for CMS work)
 ├── common/            shared scripts and configs
 ├── .github/workflows/ CI: hercules, mvs-dev, mvsce (build, IPL sample, promote)
 ├── Makefile           build/push/test automation (non-hercules images)

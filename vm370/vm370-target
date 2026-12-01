@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# vm370-target: disposable VM/370 Community Edition instances from
+# rosspatterson/vm370, for CMS work.
+#
+#   vm370-target up [NAME] [--wait SEC]
+#   vm370-target status NAME
+#   vm370-target cmd NAME <herccontrol arguments...>
+#   vm370-target down NAME
+#   vm370-target list
+#   vm370-target reap [--older-than MIN]
+#
+# up IPLs the system and frees the console (CP DISC); no user is logged on.
+# It prints the published ports as export lines. cmd runs herccontrol inside
+# the instance with the arguments given. down shuts CP down cleanly, then
+# stops the container. Everything runs on this host under Docker, the ports
+# on 127.0.0.1.
+
+set -euo pipefail
+
+IMAGE=rosspatterson/vm370:1.6.12
+LABEL=io.mvslovers.target
+PREFIX=vm370-
+
+die() { echo "vm370-target: $*" >&2; exit 1; }
+
+usage() {
+    sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" 2>/dev/null \
+        || echo "usage: vm370-target up|status|cmd|down|list|reap ..."
+    exit "${1:-0}"
+}
+
+check_name() {
+    [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] \
+        || die "invalid name '$1' (a-z, 0-9 and '-', at most 32)"
+}
+
+cname() { echo "$PREFIX$1"; }
+
+exists() { docker inspect --type container "$1" >/dev/null 2>&1; }
+
+running() {
+    [ "$(docker inspect --format '{{.State.Status}}' "$1" 2>/dev/null || true)" = running ]
+}
+
+# the host port of guest port $2 of container $1
+port() {
+    { docker port "$1" "$2/tcp" 2>/dev/null || true; } \
+        | sed -n 's/.*:\([0-9]*\)$/\1/p' | head -n 1
+}
+
+http_up() {
+    [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$1/" || true)" = 200 ]
+}
+
+print_target() {
+    local c
+    c=$(cname "$1")
+    echo "export VM370_TARGET_NAME=$1"
+    echo "export VM370_TARGET_PORT_3270=$(port "$c" 3270)"
+    echo "export VM370_TARGET_PORT_8038=$(port "$c" 8038)"
+    echo "export VM370_TARGET_PORT_3505=$(port "$c" 3505)"
+}
+
+remove_instance() {
+    docker rm -f "$1" >/dev/null 2>&1 || true
+}
+
+cmd_up() {
+    local name="" wait_sec=120 c deadline left stage
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --wait) wait_sec=${2:?--wait needs seconds}; shift 2 ;;
+            -*) die "unknown option '$1'" ;;
+            *)
+                [ -z "$name" ] || die "one NAME only"
+                name=$1; shift ;;
+        esac
+    done
+    if [ -z "$name" ]; then
+        name=t$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
+    fi
+    check_name "$name"
+    c=$(cname "$name")
+    ! exists "$c" || die "$c exists already (vm370-target down $name)"
+
+    docker run -d --rm --name "$c" \
+        --label "$LABEL=$name" \
+        --label "$LABEL.created=$(date +%s)" \
+        --label "$LABEL.owner=$(id -un)" \
+        -p 127.0.0.1::3270 -p 127.0.0.1::8038 -p 127.0.0.1::3505 \
+        "$IMAGE" >/dev/null || die "starting $c failed"
+    trap 'remove_instance "$c"; exit 130' INT TERM
+
+    deadline=$(( $(date +%s) + wait_sec ))
+    stage=http
+    fail() {
+        trap - INT TERM
+        echo "vm370-target: $c not ready at $stage" >&2
+        remove_instance "$c"
+        exit 1
+    }
+    left() { echo $(( deadline - $(date +%s) )); }
+
+    until http_up "$(port "$c" 8038)"; do
+        running "$c" || fail
+        [ "$(left)" -gt 0 ] || fail
+        sleep 1
+    done
+
+    # IPL before the CPU thread is up segfaults Hercules (exit 139); the
+    # HTTP listener answers earlier than that. HHCAO001I is the last
+    # startup line.
+    stage="Hercules startup"
+    [ "$(left)" -gt 0 ] || fail
+    docker exec "$c" herccontrol "q cpu" -w "HHCAO001I" -t "$(left)" >&2 || fail
+
+    stage="IPL"
+    [ "$(left)" -gt 0 ] || fail
+    docker exec "$c" herccontrol "ipl 6a1" -w "USER DSC LOGOFF AS AUTOLOG1" -t "$(left)" >&2 || fail
+
+    stage="CP DISC"
+    [ "$(left)" -gt 0 ] || fail
+    docker exec "$c" herccontrol "/cp disc" -w "^VM/370 Online" -t "$(left)" >&2 || fail
+
+    trap - INT TERM
+    print_target "$name"
+}
+
+cmd_status() {
+    local name=${1:?status needs a NAME} c
+    check_name "$name"
+    c=$(cname "$name")
+    exists "$c" || die "no instance $name"
+    running "$c" || die "$name is not running"
+    print_target "$name"
+}
+
+cmd_send() {
+    local name=${1:?cmd needs a NAME} c
+    shift
+    [ $# -gt 0 ] || die "cmd needs herccontrol arguments"
+    check_name "$name"
+    c=$(cname "$name")
+    running "$c" || die "no running instance $name"
+    exec docker exec "$c" herccontrol "$@"
+}
+
+cmd_down() {
+    local name=${1:?down needs a NAME} c clean=1
+    check_name "$name"
+    c=$(cname "$name")
+    exists "$c" || die "no instance $name"
+    if running "$c"; then
+        docker exec "$c" herccontrol "/logon operator operator" -w "RECONNECTED AT" -t 60 >&2 \
+            && docker exec "$c" herccontrol "/shutdown" -w "HHCCP011I" -t 120 >&2 \
+            || clean=0
+        docker stop -t 3 "$c" >/dev/null 2>&1 || true
+    fi
+    for _ in $(seq 1 30); do exists "$c" || break; sleep 1; done
+    remove_instance "$c"
+    exists "$c" && die "$c could not be removed"
+    if [ "$clean" = 0 ]; then
+        echo "vm370-target: $c was stopped without a clean CP shutdown" >&2
+        return 1
+    fi
+    echo "vm370-target: $c removed" >&2
+}
+
+cmd_list() {
+    local now
+    now=$(date +%s)
+    printf '%-20s %-9s %7s  %s\n' NAME STATE AGE_MIN OWNER
+    docker ps -a --filter "label=$LABEL" --filter "ancestor=$IMAGE" \
+        --format '{{.Label "io.mvslovers.target"}} {{.State}} {{.Label "io.mvslovers.target.created"}} {{.Label "io.mvslovers.target.owner"}}' \
+        | while read -r name state created owner; do
+            printf '%-20s %-9s %7s  %s\n' "$name" "$state" \
+                "$(( (now - ${created:-$now}) / 60 ))" "$owner"
+        done
+}
+
+cmd_reap() {
+    local older=240 now name state created n=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --older-than) older=${2:?--older-than needs minutes}; shift 2 ;;
+            *) die "unknown argument '$1'" ;;
+        esac
+    done
+    now=$(date +%s)
+    while read -r name created; do
+        [ -n "$name" ] || continue
+        if [ $(( (now - ${created:-0}) / 60 )) -ge "$older" ]; then
+            cmd_down "$name" || true
+            echo "vm370-target: reaped $name" >&2
+            n=$((n + 1))
+        fi
+    done < <(docker ps -a --filter "label=$LABEL" --filter "ancestor=$IMAGE" \
+        --format '{{.Label "io.mvslovers.target"}} {{.Label "io.mvslovers.target.created"}}')
+    echo "vm370-target: $n reaped (older than $older min)" >&2
+}
+
+cmd=${1:-}
+[ -n "$cmd" ] || usage 1
+shift
+case "$cmd" in
+    up) cmd_up "$@" ;;
+    status) cmd_status "$@" ;;
+    cmd) cmd_send "$@" ;;
+    down) cmd_down "$@" ;;
+    list) cmd_list ;;
+    reap) cmd_reap "$@" ;;
+    -h|--help|help) usage 0 ;;
+    *) usage 1 ;;
+esac
