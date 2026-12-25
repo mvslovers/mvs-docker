@@ -86,8 +86,20 @@ usage() {
     exit "${1:-0}"
 }
 
+# Optional local settings, outside the repository: a file that maps the
+# variables of the calling tool onto MVSCE_TARGET_STARTER and _TASK.
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/mvsce-target/env
+[ -r "$cfg" ] && . "$cfg"
+
 host=${MVSCE_TARGET_HOST:-}
 runtime=${MVSCE_TARGET_RUNTIME:-}
+# Who started an instance and for which task (labels .starter and .task).
+# Only UUIDs are accepted, and only `up` checks them (see below). With --host
+# the remote copy of this script does not see our environment: the two values
+# are passed to it explicitly (see the ssh call below).
+starter=${MVSCE_TARGET_STARTER:-}
+task=${MVSCE_TARGET_TASK:-}
+uuid_re='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 advertise=
 format=export
 wait_sec=120
@@ -126,7 +138,12 @@ case "$DIST" in
     *) die "--dist must be mvsce or tk5, not '$DIST'" ;;
 esac
 IMAGE=${IMAGE:-ghcr.io/mvslovers/$DIST:latest}
+[ "$cmd" = up ] || { starter=; task=; }   # only `up` records them
 if [ "$cmd" = up ]; then
+    [ -z "$starter" ] || [[ "$starter" =~ $uuid_re ]] \
+        || die "MVSCE_TARGET_STARTER is not a UUID; nothing started"
+    [ -z "$task" ] || [[ "$task" =~ $uuid_re ]] \
+        || die "MVSCE_TARGET_TASK is not a UUID; nothing started"
     case "$NUMCPU" in
         ""|[1-9]) ;;
         *) die "MVSCE_NUMCPU must be 1 to 9, not '$NUMCPU'" ;;
@@ -148,6 +165,7 @@ if [ -n "$host" ] && [ -z "$advertise" ]; then
     exec ssh -T -o BatchMode=yes "$host" \
         MVSCE_TARGET_IMAGE="$IMAGE" MVSCE_TARGET_MAX="$MAX" \
         MVSCE_TARGET_CPU_SHARES="$CPU_SHARES" MVSCE_NUMCPU="$NUMCPU" \
+        MVSCE_TARGET_STARTER="$starter" MVSCE_TARGET_TASK="$task" \
         MVSCE_TARGET_RUNTIME=docker \
         bash -s -- "$cmd" "$@" "${opts[@]}" < "${BASH_SOURCE[0]}"
 fi
@@ -340,8 +358,11 @@ rt_pull() {
 }
 
 rt_run() {      # $1 name, $2 instance name; labels and ports from globals
-    local p pub=() cpus=()
+    local p pub=() cpus=() who=()
     if [ -n "$NUMCPU" ]; then cpus=(-e "MVSCE_NUMCPU=$NUMCPU"); fi
+    # Only set when the caller provides them: who started it, and for what.
+    if [ -n "$starter" ]; then who+=(--label "$LABEL.starter=$starter"); fi
+    if [ -n "$task" ]; then who+=(--label "$LABEL.task=$task"); fi
     if [ "$runtime" = docker ]; then
         # IPv4 only: with an IPv6 mapping too, Docker gives it its own random
         # port, and a name that resolves to ::1 reaches the wrong service.
@@ -351,12 +372,14 @@ rt_run() {      # $1 name, $2 instance name; labels and ports from globals
             --label "$LABEL=$2" --label "$LABEL.owner=${SUDO_USER:-$(id -un)}" \
             --label "$LABEL.dist=$PDIST" \
             --label "$LABEL.created=$(date +%s)" --label "$LABEL.ports=$extra" \
+            ${who[@]+"${who[@]}"} \
             ${cpus[@]+"${cpus[@]}"} "${pub[@]}" "$IMAGE" >/dev/null
     else
         container run -d --rm --name "$1" -m "$VM_MEMORY" -c "$VM_CPUS" \
             --label "$LABEL=$2" --label "$LABEL.owner=$(id -un)" \
             --label "$LABEL.dist=$PDIST" \
             --label "$LABEL.created=$(date +%s)" --label "$LABEL.ports=$extra" \
+            ${who[@]+"${who[@]}"} \
             ${cpus[@]+"${cpus[@]}"} "$IMAGE" >/dev/null 2>&1
     fi
 }
@@ -584,18 +607,22 @@ cmd_down() {
 }
 
 cmd_list() {
-    local c now created
+    local c now created st tk
     now=$(date +%s)
-    printf '%-20s %-5s %-9s %-8s %7s %-15s %6s %6s %6s  %s\n' \
-        NAME DIST RUNTIME STATE AGE_MIN ADDRESS MVSMF TN3270 FTP OWNER
+    printf '%-20s %-5s %-9s %-8s %7s %-15s %6s %6s %6s  %-36s %-36s %s\n' \
+        NAME DIST RUNTIME STATE AGE_MIN ADDRESS MVSMF TN3270 FTP STARTER TASK OWNER
     for c in $(rt_names); do
         created=$(rt_label "$c" "$LABEL.created")
-        printf '%-20s %-5s %-9s %-8s %7s %-15s %6s %6s %6s  %s\n' \
+        # Instances started without the two variables have neither label.
+        st=$(rt_label "$c" "$LABEL.starter"); tk=$(rt_label "$c" "$LABEL.task")
+        case "$st" in ""|"<no value>") st=- ;; esac
+        case "$tk" in ""|"<no value>") tk=- ;; esac
+        printf '%-20s %-5s %-9s %-8s %7s %-15s %6s %6s %6s  %-36s %-36s %s\n' \
             "$(rt_label "$c" "$LABEL")" "$(rt_label "$c" "$LABEL.dist")" \
             "$runtime" "$(rt_state "$c")" \
             "$(( (now - ${created:-$now}) / 60 ))" "$(rt_address "$c")" \
             "$(rt_port "$c" 8080)" "$(rt_port "$c" 3270)" "$(rt_port "$c" 2121)" \
-            "$(rt_label "$c" "$LABEL.owner")"
+            "$st" "$tk" "$(rt_label "$c" "$LABEL.owner")"
     done
 }
 
