@@ -11,17 +11,17 @@ image runs) do not. Nothing is installed here. Runs at image build time in
 
   1. IPLs TK5 (minimal configuration, as the image runs it).
   2. Checks that the four load libraries hold their modules.
-  3. The RAKF users HTTPD and FTPD in group USER (HTTPD's procedure logs
-     on in group USER).
-  4. S UFSD / S HTTPD / S FTPD in SYS1.PARMLIB(STARTMIN), and the matching
+  3. S UFSD / S HTTPD / S FTPD in SYS1.PARMLIB(STARTMIN), and the matching
      P commands in SYS1.PARMLIB(SDMIN*). SDSTD already has them.
-  5. Domain 1's minimum MPL in SYS1.PARMLIB(IEAIPS00) from 1 to 10.
-  6. Starts the three servers and checks what runs: the banners against
+  4. Domain 1's minimum MPL in SYS1.PARMLIB(IEAIPS00) from 1 to 10.
+  5. Starts the three servers and checks what runs: the banners against
      the versions, the identities (HTTPD004I, FTPD004I), the readiness
-     messages, /zosmf/info against MVSMF_VERSION, an FTP login,
-     and FTPAUTH refusing the FTPD user.
-  7. Shuts TK5 down with its own scripts (scripts/shutdown), the servers
-     still running: BSPPILOT's shutdown scripts stop them (step 4).
+     messages, /zosmf/info against MVSMF_VERSION, the console route
+     (/zosmf/restconsoles/v1/log: 401 without a login, 200 for HERC01,
+     403 for HERC03; mvs-docker#44), an FTP login, and FTPAUTH refusing
+     the FTPD user.
+  6. Shuts TK5 down with its own scripts (scripts/shutdown), the servers
+     still running: BSPPILOT's shutdown scripts stop them (step 3).
 
 Job output goes to the class A printer, prt/prt00e.txt; a failed build
 shows its tail. Printers and logs are emptied at the end.
@@ -35,6 +35,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 TK5 = '/tk5'
@@ -284,28 +285,6 @@ def brexx_job(name, title, rexx):
 """
 
 
-def setup_rakf(herc):
-    """HTTPD connected to group USER, through RAKF's TSO commands.
-
-    TK5 Update 6's RAKF (2.1.1) has HTTPD in group STARTED, its started-task
-    identity; HTTPD's procedure logs on in group USER (STCGRP=USER), so it
-    is connected there. FTPD runs as FTPD/STARTED, as Update 6 ships it.
-    RAKF's own user file is not edited: a hand-made line in
-    SYS1.SECURE.CNTL(USERS) is refused by RAKF (RAKFUIDS2, input data
-    invalid or out of sequence). The identity the server reports
-    (HTTPD004I) is the test.
-    """
-    log('RAKF: HTTPD connected to group USER...')
-    run_job(herc, f"""{jobcard('RAKFCON', 'RAKF CONNECT')}
-//CONNECT  EXEC PGM=IKJEFT01,DYNAMNBR=20
-//SYSTSPRT DD  SYSOUT=*
-//SYSTSIN  DD  *
-  CONNECT HTTPD GROUP(USER)
-/*
-""", allowed={'CONNECT': ('0000', '0004')})
-    log('  HTTPD: CONNECT GROUP(USER) done')
-
-
 def raise_dmn1_mpl(herc):
     """DMN=1,CNSTR=(1,50,1) -> (10,50,1) in SYS1.PARMLIB(IEAIPS00).
 
@@ -495,6 +474,39 @@ def check_mvsmf(herc, expected):
     log(f'  mvsMF {m.group(1)}: /zosmf/info')
 
 
+def check_console_route(herc):
+    """mvsMF's console route (mvs-docker#44), as TK5 Update 6 ships it.
+
+    Without a login 401; HERC01 (group ADMIN) 200; HERC03 (group USER) 403:
+    it authenticates, but FACILITY MVSMF.CONSOLE is READ for ADMIN only.
+    """
+    url = f'http://127.0.0.1:{HTTP_PORT}/zosmf/restconsoles/v1/log'
+
+    def status(user=None, password=None):
+        req = urllib.request.Request(url)
+        if user is not None:
+            cred = base64.b64encode(f'{user}:{password}'.encode()).decode()
+            req.add_header('Authorization', f'Basic {cred}')
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except OSError as e:  # URLError is an OSError: the route did not answer
+            fail(herc, f'console route {url}: {e}')
+
+    anonymous = status()
+    if anonymous != 401:
+        fail(herc, f'console route without a login answers {anonymous}, expected 401')
+    admin = status(USER, PASSWORD)
+    if admin != 200:
+        fail(herc, f'console route as {USER} answers {admin}, expected 200')
+    group_user = status('HERC03', 'PASS4U')
+    if group_user != 403:
+        fail(herc, f'console route as HERC03 answers {group_user}, expected 403')
+    log('  console route: 401 without a login, 200 for HERC01, 403 for HERC03')
+
+
 def main():
     versions = {p: os.environ.get(v, '') for p, v in PRODUCTS}
     for p, v in versions.items():
@@ -504,7 +516,6 @@ def main():
 
     herc = start_hercules()
     check_products(herc)
-    setup_rakf(herc)
     add_autostart(herc)
     stop_servers_at_shutdown(herc)
     raise_dmn1_mpl(herc)
@@ -514,6 +525,7 @@ def main():
     start_stc(herc, 'HTTPD', 'HTTPD001I', 'HTTPD000I', versions['httpd'],
               ['HTTPD004I STC IDENTITY SET TO HTTPD/USER'])
     check_mvsmf(herc, versions['mvsmf'])
+    check_console_route(herc)
     start_stc(herc, 'FTPD', 'FTPD001I', 'FTPD000I', versions['ftpd'],
               ['FTPD004I STC RUNS AS FTPD/STARTED'])
     check_ftp(herc)

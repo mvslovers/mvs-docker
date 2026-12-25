@@ -597,7 +597,12 @@ The levels are `ARG`s in `tk5/Dockerfile` and are checked against the
 banners and `/zosmf/info` when the image is built: the TK5 page lists FTPD
 1.3.2 for Update 6, the image runs 1.3.4 and says so. The product levels
 follow TK5 Update 6; newer releases (UFSD 1.5.3 is the current one) are not
-installed on top of it. A new TK5 update is `TK5_UPDATE`, `TK5_URL` and
+installed. Update 6's SMP inventory does not hold the four products: `TUFS152`,
+`THTP451`, `TZMF141` and `TFTP134` are in neither CDS nor ACDS (`LIST CDS`,
+`LIST ACDS`), while `TRKF211` (RAKF 2.1.1) is. A newer release would therefore
+be a first SMP installation next to libraries SMP does not own, not an upgrade
+of an installed FMID: a rehearsal of `DELETE` for the old FMID stops at the
+`CHECK` step of the allocation job (RC 8). A new TK5 update is `TK5_UPDATE`, `TK5_URL` and
 `TK5_SHA256` (the download page publishes no checksum, so it is pinned to the
 one this image was built from). TK5's own `conf/`, `scripts/` and `dasd/`
 stay as shipped: the image sets only the variables TK5 itself reads
@@ -625,10 +630,6 @@ copied from a release package):
 - checks that the four load libraries hold their modules (`UFSD`, `UFSDCLNP`,
   `UFSDSSIR`, `UFSFMT`; `HTTPD`, `HTTPDM`, `HTTPDMTT`, `HTTPDSRV`; `MVSMF`;
   `FTPD`), with IEHLIST;
-- connects `HTTPD` to group `USER` with RAKF's `CONNECT`: TK5 Update 6 has
-  it in group `STARTED`, and HTTPD's procedure logs on in group `USER`. The
-  RAKF user table is not edited by hand: RAKF 2.1.1 refuses a hand-made line
-  (`RAKFUIDS2`, input data invalid or out of sequence);
 - adds `S UFSD`, `S HTTPD`, `S FTPD` to `SYS1.PARMLIB(STARTMIN)`, the start
   script of the minimal configuration, and the matching `P` commands to the
   minimal shutdown scripts `SDMIN*`. TK5's `STARTSTD` and `SDSTD*` already
@@ -636,8 +637,11 @@ copied from a release package):
 - raises domain 1's minimum MPL from 1 to 10 in `SYS1.PARMLIB(IEAIPS00)`;
 - starts the servers and checks the banners and identities
   (`HTTPD004I STC IDENTITY SET TO HTTPD/USER`, `FTPD004I STC RUNS AS
-  FTPD/STARTED`), the mvsMF level at `/zosmf/info`, an FTP login as `HERC01`,
-  and that the one refusal each server makes at its start is the healthy one:
+  FTPD/STARTED`; `HTTPD004I` names the identity HTTPD asks for, not the
+  group RAKF grants), the mvsMF level at `/zosmf/info`, the console route
+  (`/zosmf/restconsoles/v1/log`: 401 without a login, 200 for `HERC01`, 403
+  for `HERC03`; mvs-docker#44), an FTP login as `HERC01`, and that the one
+  refusal each server makes at its start is the healthy one:
   `RAKF0004` for its reserved test user (`HTTPPRB` for HTTPD 4.5.1 and later,
   `?FTPDPRB` for FTPD). `HTTPD042W`, or a `RAKF0002` line for the test user,
   means the security system accepts any user ID, and fails the build;
@@ -648,9 +652,9 @@ The configuration is TK5's own: the procedures `UFSD`, `HTTPD` and `FTPD` in
 the MVSMF routes with their `AUTH=`) and `FTPDPRM0` (port 2121) there, `UFSD.ROOT`
 on `/` and `HTTPD.WEBROOT.UFS` on `/www`, as TK5 mounts them.
 
-Users are TK5's own; the table has `HERC01` and `HERC02` in group `ADMIN`
-(`HERC01` also `RAKFADM`), `HERC03` and `HERC04` in `USER`, `IBMUSER` in
-`ADMIN`. The image's tests use `HERC01`/`CUL8TR`.
+Users are TK5's own: `HERC01`/`CUL8TR` (ADMIN, RAKFADM), `HERC02`/`CUL8TR`
+(ADMIN), `HERC03`/`PASS4U` and `HERC04`/`PASS4U` (USER), `IBMUSER`/`IBMPASS`
+(ADMIN). The image's tests use `HERC01`/`CUL8TR`.
 
 **Start.** TK5 runs its start script `SYS1.PARMLIB(STARTMIN)` (NET, JES2's
 devices, the servers) from a JES2 automatic command, `$TA,I=30` in
@@ -686,6 +690,10 @@ shuts down that way too.
 - mvsMF puts the submitting user on the job card: a job with `USER=HERC02`
   submitted as `HERC01` runs as `HERC01`. To run as another user, submit as
   that user.
+- No `/tmp` (`UFSD.SCRATCH`) and no `/u/herc01` (`HERC01.UFSHOME`) in this
+  image, the paths of the older one: both answer 404.
+- The class `JESSPOOL` has a profile `*` with universal READ, so a test that
+  needs an empty class does not fit this image.
 - A started task's `SYSOUT=*` output is printed and purged at once (class
   A); only a held class such as `H` keeps it readable.
 - A REXX `/*` comment in column 1 ends an in-stream `DD *`; use
