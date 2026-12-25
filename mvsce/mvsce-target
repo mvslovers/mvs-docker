@@ -8,8 +8,8 @@
 #   mvsce-target list
 #   mvsce-target reap [--older-than MIN]
 #
-# --dist picks the image: mvsce (MVS/CE, the default) or tk5 (TK5, the
-# products installed with SMP), ghcr.io/mvslovers/<dist>:latest. What the
+# --dist picks the image: mvsce (MVS/CE, the default) or tk5 (TK5 Update 6,
+# with the products it carries), ghcr.io/mvslovers/<dist>:latest. What the
 # target says -- user, password, HLQ, the volume and classes for mbt, the
 # published ports -- comes from the image's io.mvslovers.target.* labels,
 # so each image carries its own (MVS/CE: IBMUSER/SYS1, TK5: HERC01/CUL8TR).

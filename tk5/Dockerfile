@@ -1,14 +1,21 @@
 # syntax=docker/dockerfile:1
 #
 # tk5: MVS 3.8j TK5 (Rob Prins' turnkey system) in its minimal
-# configuration, with UFSD, HTTPD, mvsMF and FTPD installed with SMP from
-# their release packages (setup_tk5.py), on the Hercules mvsce runs.
+# configuration, with the UFSD, HTTPD, mvsMF and FTPD that Update 6 carries
+# (setup_tk5.py checks them), on the Hercules mvsce runs.
 #
 # The system comes from the TK5 download, pinned by checksum. The page
 # publishes no checksum, so TK5_SHA256 is the one this file was written
-# against (the zip of Update 5, 2026-02-18, 498312872 bytes); a re-upload
-# under the same name fails the build instead of changing the system. A
-# new update is TK5_UPDATE, TK5_URL and TK5_SHA256.
+# against (the complete system with Update 6 installed, 2026-11-30,
+# 468269935 bytes); a re-upload under the same name fails the build instead
+# of changing the system. A new update is TK5_UPDATE, TK5_URL and
+# TK5_SHA256.
+#
+# Update 6 already has UFSD, HTTPD, mvsMF and FTPD installed, at the levels
+# the UFSD_VERSION, HTTPD_VERSION, MVSMF_VERSION and FTPD_VERSION ARGs name.
+# setup_tk5.py checks them against the banners of what runs (the TK5 page
+# lists FTPD 1.3.2; the Update 6 image runs 1.3.4). Nothing is installed on
+# top of them.
 #
 # TK5 brings its own Hercules builds (SDL 4.9.1 for 64-bit Linux, 4.3.99
 # elsewhere). They are dropped for Hyperion at HERCULES_REF, built the way
@@ -21,15 +28,15 @@
 # settings in conf/tk5.cnf and its rc files (ENV below). conf/, scripts/
 # and dasd/ stay as shipped.
 
-ARG TK5_UPDATE=5
+ARG TK5_UPDATE=6
 ARG TK5_URL=https://www.prince-webdesign.nl/images/downloads/mvs-tk5.zip
-ARG TK5_SHA256=710d002843631322810a276dd42c793fda458548dc64d86e2914a62db7425f84
+ARG TK5_SHA256=8c5e42f6083fb52c8c9b904a12fbc6a70398ced219134318e49157f327112968
 ARG HERCULES_REF=7607b082de6abfdcf0582bfa90dd2292a94cc721
 ARG HERCULES_REPO=https://github.com/SDL-Hercules-390/hyperion.git
-ARG UFSD_VERSION=1.4.0
-ARG HTTPD_VERSION=4.3.0
-ARG MVSMF_VERSION=1.3.0
-ARG FTPD_VERSION=1.2.0
+ARG UFSD_VERSION=1.5.2
+ARG HTTPD_VERSION=4.5.1
+ARG MVSMF_VERSION=1.4.1
+ARG FTPD_VERSION=1.3.4
 
 FROM debian:trixie AS hercules
 
@@ -154,29 +161,23 @@ ENV HERCULES_RC=local_conf/ipl.rc \
 
 WORKDIR /tk5
 
-# The release distribution packages, installed with SMP by their own jobs.
-ADD https://github.com/mvslovers/ufsd/releases/download/v${UFSD_VERSION}/ufsd-${UFSD_VERSION}-dist.tar.gz /tmp/dist/
-ADD https://github.com/mvslovers/httpd/releases/download/v${HTTPD_VERSION}/httpd-${HTTPD_VERSION}-dist.tar.gz /tmp/dist/
-ADD https://github.com/mvslovers/mvsmf/releases/download/v${MVSMF_VERSION}/mvsmf-${MVSMF_VERSION}-dist.tar.gz /tmp/dist/
-ADD https://github.com/mvslovers/ftpd/releases/download/v${FTPD_VERSION}/ftpd-${FTPD_VERSION}-dist.tar.gz /tmp/dist/
 COPY setup_tk5.py /tmp/setup_tk5.py
 # Around TK5's scripts/ipl.rc: runs TK5's start script as soon as BSPPILOT
 # is up instead of 30 s after JES2 (see the file). The build uses it too.
 COPY ipl.rc /tk5/local_conf/ipl.rc
 
-# IPLs TK5, installs and configures the four, checks what runs and shuts
-# TK5 down; the changed DASDs are baked into this layer.
-RUN cd /tmp/dist && for f in *-dist.tar.gz; do tar xzf "$f"; done \
-    && UFSD_VERSION=${UFSD_VERSION} HTTPD_VERSION=${HTTPD_VERSION} \
-       MVSMF_VERSION=${MVSMF_VERSION} FTPD_VERSION=${FTPD_VERSION} \
-       HERCULES_REF=${HERCULES_REF} python3 -u /tmp/setup_tk5.py \
-    && rm -rf /tmp/dist /tmp/setup_tk5.py
+# IPLs TK5, configures the four products it carries, checks what runs and
+# shuts TK5 down; the changed DASDs are baked into this layer.
+RUN UFSD_VERSION=${UFSD_VERSION} HTTPD_VERSION=${HTTPD_VERSION} \
+    MVSMF_VERSION=${MVSMF_VERSION} FTPD_VERSION=${FTPD_VERSION} \
+    HERCULES_REF=${HERCULES_REF} python3 -u /tmp/setup_tk5.py \
+    && rm -f /tmp/setup_tk5.py
 
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
 
 LABEL org.opencontainers.image.source="https://github.com/mvslovers/mvs-docker" \
-      org.opencontainers.image.description="MVS 3.8j TK5 Update ${TK5_UPDATE} (minimal configuration) with UFSD ${UFSD_VERSION}, HTTPD ${HTTPD_VERSION}, mvsMF ${MVSMF_VERSION} and FTPD ${FTPD_VERSION} installed with SMP, Hercules ${HERCULES_REF}" \
+      org.opencontainers.image.description="MVS 3.8j TK5 Update ${TK5_UPDATE} (minimal configuration) with UFSD ${UFSD_VERSION}, HTTPD ${HTTPD_VERSION}, mvsMF ${MVSMF_VERSION} and FTPD ${FTPD_VERSION}, Hercules ${HERCULES_REF}" \
       io.mvslovers.tk5.update="${TK5_UPDATE}" \
       io.mvslovers.tk5.sha256="${TK5_SHA256}" \
       io.mvslovers.hercules.ref="${HERCULES_REF}" \
