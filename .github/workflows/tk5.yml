@@ -85,15 +85,15 @@ jobs:
           start=$(date +%s)
           v=
           for i in $(seq 1 240); do
-            v=$(curl -s -m 2 -u HERC01:CUL8TR 'http://localhost:8080/zosmf/test?fn=version' || true)
-            case "$v" in *'"version"'*) break ;; esac
+            v=$(curl -s -m 2 -u HERC01:CUL8TR 'http://localhost:8080/zosmf/info' || true)
+            case "$v" in *'"zosmf_full_version"'*) break ;; esac
             if [ "$(docker inspect -f '{{.State.Status}}' mvs 2>/dev/null)" != running ]; then
               echo "container stopped"; docker logs --tail 50 mvs 2>&1 || true; exit 1
             fi
             sleep 1
           done
           echo "mvsMF after $(( $(date +%s) - start ))s: $v"
-          case "$v" in *"\"version\": \"$mvsmf\""*) ;; *) docker logs --tail 50 mvs 2>&1; echo "mvsMF does not report $mvsmf"; exit 1 ;; esac
+          case "$v" in *"\"zosmf_full_version\": \"$mvsmf\""*|*"\"zosmf_full_version\":\"$mvsmf\""*) ;; *) docker logs --tail 50 mvs 2>&1; echo "mvsMF does not report $mvsmf"; exit 1 ;; esac
           greet=$(timeout 30 bash -c 'exec 3<>/dev/tcp/localhost/2121; head -c 3 <&3' || true)
           echo "FTP greeting after $(( $(date +%s) - start ))s: $greet"
           [ "$greet" = 220 ] || { echo "FTPD did not greet"; exit 1; }

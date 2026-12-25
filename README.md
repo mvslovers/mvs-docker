@@ -14,7 +14,7 @@ top of it.
 | [`hercules`](#hercules) | SDL-Hyperion S/370 emulator — base image | published, multi-arch |
 | [`mvs-dev`](#mvs-dev) | Headless development container | published, amd64 |
 | [`mvsce`](#mvsce) | MVS/CE + UFSD + HTTPD + mvsMF + FTPD, for CI and disposable test instances | published, multi-arch |
-| [`tk5`](#tk5) | TK5 (minimal configuration) + UFSD + HTTPD + mvsMF + FTPD, installed with SMP | published, multi-arch |
+| [`tk5`](#tk5) | TK5 Update 6 (minimal configuration) + UFSD + HTTPD + mvsMF + FTPD, as TK5 ships them | published, multi-arch |
 
 All images are published to `ghcr.io/mvslovers/<name>` and are public.
 
@@ -291,7 +291,7 @@ image. The link `mvsce-builder/mvsce-target` is gone. Use
 | [HTTPD](https://github.com/mvslovers/httpd) | 4.5.1 | `HTTPD.LINKLIB` |
 | [mvsMF](https://github.com/mvslovers/mvsmf) | 1.4.1 | `HTTPD.LINKLIB` |
 | [FTPD](https://github.com/mvslovers/ftpd) | 1.2.0 | `MVSLOVER.FTPD.LOADLIB` |
-| [RAKF](https://github.com/MVS-sysgen/RAKF) | 2.0.0 (TK5 Update 6), replacing the older RAKF of the base image | `SYS1.LPALIB`, `SYS1.LINKLIB`, SMP4 FUNCTION `TRKF200` |
+| [RAKF](https://github.com/MVS-sysgen/RAKF) | 2.0.0 (TK5 Update 6 carries 2.1.1), replacing the older RAKF of the base image | `SYS1.LPALIB`, `SYS1.LINKLIB`, SMP4 FUNCTION `TRKF200` |
 
 The versions are `ARG`s in `mvsce/Dockerfile`
 (`MVSCE_VERSION`, `HERCULES_REF`, `UFSD_VERSION`, `HTTPD_VERSION`,
@@ -329,8 +329,9 @@ ships an older RAKF that has the same FMID (`TRKF200`) and the same banner
 says which one is installed. The build removes the old `TRKF200` from the SMP4
 inventory (`UCLIN DEL SYSMOD` on CDS and ACDS) and RECEIVEs, APPLYs and
 ACCEPTs the function from the XMIT in `TK5INST.zip` of the
-[v2.0.0 release](https://github.com/MVS-sysgen/RAKF/releases/tag/v2.0.0), as
-TK5 does for Update 6. The package is fetched with `ADD --checksum` and
+[v2.0.0 release](https://github.com/MVS-sysgen/RAKF/releases/tag/v2.0.0).
+TK5 Update 6 carries RAKF 2.1.1; this image keeps 2.0.0. The package is
+fetched with `ADD --checksum` and
 pinned (`RAKF_ZIP_SHA256`; Docker rejects a different file), so no binary is
 checked in. It lacks the macro `IEZCTGPL`, which TK5 has in `SYS1.MACLIB` and
 MVS/CE does not, so the build adds the one of the same tag
@@ -469,7 +470,7 @@ mvsce/mvsce-target down "$MVSCE_TARGET_NAME" --host mvsdev
 
 | Command | Does |
 |---------|------|
-| `up [NAME] [--dist mvsce\|tk5] [--port N ...] [--wait SEC] [--pull always\|missing]` | start, wait for the authenticated `fn=version` (default 120 s), print the target; on failure print the log tail and remove the instance |
+| `up [NAME] [--dist mvsce\|tk5] [--port N ...] [--wait SEC] [--pull always\|missing]` | start, wait for the authenticated `/zosmf/info` (default 120 s), print the target; on failure print the log tail and remove the instance |
 | `status NAME` | print the target of a running instance |
 | `down NAME` | stop it and check that it is gone |
 | `list` | instances on that host, with distribution, address, ports, age and owner |
@@ -577,34 +578,40 @@ Hercules ended and on which CPU — the diagnostic for
 **Image:** `ghcr.io/mvslovers/tk5` (public; `mvsce-target up --dist tk5` starts one)
 
 [TK5](https://www.prince-webdesign.nl/tk5) — Rob Prins' MVS 3.8j turnkey
-system — in its **minimal configuration**, with UFSD, HTTPD, mvsMF and FTPD
-**installed with SMP** from their release packages: for what `mvsce` cannot
-answer, TK5-specific behaviour and SMP installs. The container carries a
-real SMP inventory of the released levels (`TUFS140`, `THTP430`, `TZMF130`,
-`TFTP120`, `REC APP ACC` in both zones), on which an upgrade to a `-dev`
-level, `DELETE` included, can be rehearsed.
+system — in its **minimal configuration**, with the UFSD, HTTPD, mvsMF and
+FTPD that TK5 Update 6 carries: for what `mvsce` cannot answer and
+TK5-specific behaviour. TK5 installs its products itself; the image checks
+them, makes the servers autostart in the minimal configuration and runs
+TK5's own shutdown with them up.
 
 | Component | Version | Where |
 |-----------|---------|-------|
-| [TK5](https://www.prince-webdesign.nl/tk5) | Update 5 (2026-02-18), minimal configuration | `/tk5`, as unpacked, without TK5's own Hercules builds and its PDF manuals |
+| [TK5](https://www.prince-webdesign.nl/tk5) | Update 6 (2026-11-30), minimal configuration | `/tk5`, as unpacked, without TK5's own Hercules builds and its PDF manuals |
 | [Hercules](https://github.com/SDL-Hercules-390/hyperion) (SDL-Hyperion, `develop`) | `7607b082de` (4.10.0.11799) | `/opt/hercules` |
-| [UFSD](https://github.com/mvslovers/ufsd) | 1.4.0 (`TUFS140`) | `UFSD.LINKLIB` |
-| [HTTPD](https://github.com/mvslovers/httpd) | 4.3.0 (`THTP430`) | `HTTPD.LINKLIB` |
-| [mvsMF](https://github.com/mvslovers/mvsmf) | 1.3.0 (`TZMF130`) | `MVSMF.LINKLIB` |
-| [FTPD](https://github.com/mvslovers/ftpd) | 1.2.0 (`TFTP120`) | `FTPD.LINKLIB` |
+| [UFSD](https://github.com/mvslovers/ufsd) | 1.5.2 | `UFSD.LINKLIB` (volume TK5002) |
+| [HTTPD](https://github.com/mvslovers/httpd) | 4.5.1 | `HTTPD.LINKLIB` (TK5002) |
+| [mvsMF](https://github.com/mvslovers/mvsmf) | 1.4.1 | `MVSMF.LINKLIB` (TK5002) |
+| [FTPD](https://github.com/mvslovers/ftpd) | 1.3.4 | `FTPD.LINKLIB` (TK5002) |
 
-The values are `ARG`s in `tk5/Dockerfile`; a new TK5 update is `TK5_UPDATE`,
-`TK5_URL` and `TK5_SHA256` (the download page publishes no checksum, so it
-is pinned to the one this image was built from). TK5's own `conf/`,
-`scripts/` and `dasd/` stay as shipped: the image sets only the variables TK5
-itself reads (`CNSLPORT`, `HTTPPORT`, `RDRPORT`, `REP101A`, …) and IPLs the
-way TK5's `mvs_ipl` does in daemon mode.
+The levels are `ARG`s in `tk5/Dockerfile` and are checked against the
+banners and `/zosmf/info` when the image is built: the TK5 page lists FTPD
+1.3.2 for Update 6, the image runs 1.3.4 and says so. The product levels
+follow TK5 Update 6; newer releases (UFSD 1.5.3 is the current one) are not
+installed on top of it. A new TK5 update is `TK5_UPDATE`, `TK5_URL` and
+`TK5_SHA256` (the download page publishes no checksum, so it is pinned to the
+one this image was built from). TK5's own `conf/`, `scripts/` and `dasd/`
+stay as shipped: the image sets only the variables TK5 itself reads
+(`CNSLPORT`, `HTTPPORT`, `RDRPORT`, `REP101A`, …) and IPLs the way TK5's
+`mvs_ipl` does in daemon mode.
 
 ```bash
 docker run -d --rm --name tk5 -p 2121:2121 -p 3270:3270 -p 8080:8080 \
   ghcr.io/mvslovers/tk5:dev
-curl -u HERC01:CUL8TR 'http://localhost:8080/zosmf/test?fn=version'
+curl -u HERC01:CUL8TR 'http://localhost:8080/zosmf/info'
 ```
+
+`/zosmf/info` answers `zosmf_full_version` once mvsMF is up; a release has
+no `/zosmf/test`, which only development builds serve.
 
 **Minimal configuration.** `REP101A=specific`, `CMD101A=02` (TK5 manual,
 "Start MVS with a minimal configuration"): IEA101A is answered with
@@ -612,39 +619,38 @@ curl -u HERC01:CUL8TR 'http://localhost:8080/zosmf/test?fn=version'
 not loaded. `-e REP101A=default` gives the full TK5 back, the servers
 included.
 
-**How the products are installed** (`tk5/setup_tk5.py`, at build time): each
-product's own allocation and SMP install job from its release package, as its
-README describes, with `USER=HERC01` on the job card (RAKF) and the
-libraries on `TSO001`. An install counts only when every module the APPLY
-reports as copied (`HMA2380`) is in the target library's member list. The
-XMITs go in through the card reader, switched to EBCDIC for them (TK5's own
-FTP server, FTPD 1.0.1, refuses every upload). TK5's HTTPD 3.3.0 library is
-renamed to `HTTPD.V3R3M0.LINKLIB` first, as HTTPD 4 creates
-`HTTPD.LINKLIB`.
+**What `tk5/setup_tk5.py` does at build time** (no install, nothing is
+copied from a release package):
 
-**The configuration is TK5's way, not MVS/CE's:**
+- checks that the four load libraries hold their modules (`UFSD`, `UFSDCLNP`,
+  `UFSDSSIR`, `UFSFMT`; `HTTPD`, `HTTPDM`, `HTTPDMTT`, `HTTPDSRV`; `MVSMF`;
+  `FTPD`), with IEHLIST;
+- connects `HTTPD` to group `USER` with RAKF's `CONNECT`: TK5 Update 6 has
+  it in group `STARTED`, and HTTPD's procedure logs on in group `USER`. The
+  RAKF user table is not edited by hand: RAKF 2.1.1 refuses a hand-made line
+  (`RAKFUIDS2`, input data invalid or out of sequence);
+- adds `S UFSD`, `S HTTPD`, `S FTPD` to `SYS1.PARMLIB(STARTMIN)`, the start
+  script of the minimal configuration, and the matching `P` commands to the
+  minimal shutdown scripts `SDMIN*`. TK5's `STARTSTD` and `SDSTD*` already
+  have them;
+- raises domain 1's minimum MPL from 1 to 10 in `SYS1.PARMLIB(IEAIPS00)`;
+- starts the servers and checks the banners and identities
+  (`HTTPD004I STC IDENTITY SET TO HTTPD/USER`, `FTPD004I STC RUNS AS
+  FTPD/STARTED`), the mvsMF level at `/zosmf/info`, an FTP login as `HERC01`,
+  and that the one refusal each server makes at its start is the healthy one:
+  `RAKF0004` for its reserved test user (`HTTPPRB` for HTTPD 4.5.1 and later,
+  `?FTPDPRB` for FTPD). `HTTPD042W`, or a `RAKF0002` line for the test user,
+  means the security system accepts any user ID, and fails the build;
+- shuts TK5 down with its own scripts, the servers still up.
 
-- Procedures `UFSD`, `UFSDCLNP`, `HTTPD` and `FTPD` in `SYS2.PROCLIB`
-  (replacing TK5's HTTPD 3.3.0 and FTPD 1.0.1 ones), from the SAMPLIBs with
-  `D='SYS1.PARMLIB'` (TK5 has no `SYS2.PARMLIB`), the spool DDs on `SPOOL0`,
-  and `MVSMF.LINKLIB` ahead of `HTTPD.LINKLIB` in HTTPD's `STEPLIB`.
-- `HTTPPRM0` and `FTPDPRM0` as shipped, and a `UFSDPRM0` of the image's own
-  in `SYS1.PARMLIB`: `UFSD.ROOT` on `/`, `UFSD.SCRATCH` on `/tmp`,
-  `HERC01.UFSHOME` on `/u/herc01`. No web root: HTTPD's
-  `httpd-webroot.img` goes in by IND$FILE only, so `/` answers 404.
-- RAKF: users `HTTPD` and `FTPD` in group `USER`, as both servers sign on
-  (TK5 ships `FTPD` in group `FTPD` only). TK5's `FACILITY FTPAUTH` stays as
-  shipped: FTP only for `ADMIN` (`HERC01`, `HERC02`, `IBMUSER`).
-- No APF entries: on TK5 the servers authorise themselves through RAKF's
-  SVC 244 (`HTTPD002I AUTHORIZED BY SVC`), as their READMEs describe, so no
-  second IPL.
-- Autostart from TK5's BSPPILOT startup scripts, `SYS1.PARMLIB(STARTMIN)`
-  and `(STARTSTD)`, not `COMMND00`.
+The configuration is TK5's own: the procedures `UFSD`, `HTTPD` and `FTPD` in
+`SYS2.PROCLIB` with `D='SYS2.SYSINLIB'`, the members `HTTPPRM0` (port 8080,
+the MVSMF routes with their `AUTH=`) and `FTPDPRM0` (port 2121) there, `UFSD.ROOT`
+on `/` and `HTTPD.WEBROOT.UFS` on `/www`, as TK5 mounts them.
 
-Ports as in `mvsce`: mvsMF/HTTPD 8080, FTPD 2121, TN3270 3270, ASCII card
-reader 3505, Hercules web console 8888 (TK5's default is 8038). Users are
-TK5's own: `HERC01`/`CUL8TR` (ADMIN, RAKFADM), `HERC02`/`CUL8TR`,
-`HERC03`/`PASS4U`, `HERC04`/`PASS4U`, `IBMUSER`/`IBMPASS`.
+Users are TK5's own; the table has `HERC01` and `HERC02` in group `ADMIN`
+(`HERC01` also `RAKFADM`), `HERC03` and `HERC04` in `USER`, `IBMUSER` in
+`ADMIN`. The image's tests use `HERC01`/`CUL8TR`.
 
 **Start.** TK5 runs its start script `SYS1.PARMLIB(STARTMIN)` (NET, JES2's
 devices, the servers) from a JES2 automatic command, `$TA,I=30` in
@@ -654,34 +660,39 @@ below 30 (`I=1` and `I=10`: `$HASP000 … INVALID SPECIFICATION`). The image's
 and then calls TK5's `scripts/ipl.rc` unchanged: on `BSPSETPF ENDED`
 (BSPPILOT is up) it enters `F BSPPILOT,SCRIPT=STARTMIN`; the script's first
 command, `$CA,ALL`, cancels the waiting automatic command, so it runs once.
-With the servers that early TK5 showed MVS/CE's SRM hold (TK5's `IEAIPS00`
-is MVS/CE's), so the image raises domain 1's minimum MPL to 10 here as well,
-and `IPL_PAUSE=1` shortens the pauses in `scripts/ipl.rc`.
+The servers that STARTMIN starts are the ones `setup_tk5.py` added to it,
+so they come up at every IPL of the image; the build starts them itself
+once, as it has to see them come up. With the servers that early TK5 showed
+MVS/CE's SRM hold (TK5's `IEAIPS00` is MVS/CE's), so the image raises
+domain 1's minimum MPL to 10 here as well, and `IPL_PAUSE=1` shortens the
+pauses in `scripts/ipl.rc`.
 
-Measured on mvsdev (4 cores, idle, three starts): TSO 8 s after
-`docker run`, mvsMF 10.3–10.6 s, FTP greeting 11.1–11.5 s; stock TK5 in its
-minimal configuration took 44 s to TSO and 47 s to mvsMF.
+Measured on the build host (4 cores, the CI steps run by hand against the
+built image): mvsMF answers `/zosmf/info` 14 s after `docker run`, the FTP
+greeting comes at the same time.
 
-**Shutdown.** `SYS2.JCLLIB(SHUTDOWN)` (TSO: `SHUTDOWN`) runs TK5's Hercules
-`scripts/shutdown`: 30 s, then BSPPILOT's `SHUTNOW` script, `$PJES2`,
-`Z EOD`, `QUIESCE` and `poweroff`, and the container ends. TK5's shutdown
-scripts (`SYS1.PARMLIB(SDMIN*)`, `(SDSTD*)`) stop TSO and VTAM but not our
+**Shutdown.** `SHUTDOWN` (TSO; the job `//SHUTDOWN EXEC SHUTDOWN`) runs TK5's
+Hercules `scripts/shutdown`: 30 s, then BSPPILOT's `SHUTNOW` script, `$PJES2`,
+`Z EOD`, `QUIESCE` and `poweroff`, and the container ends. TK5's minimal
+shutdown scripts (`SYS1.PARMLIB(SDMIN*)`) stop TSO and VTAM but not our
 servers, which kept JES2 from `$HASP099`; the image adds `IF FTPD` /
-`COM P FTPD` / `ENDIF` (and HTTPD, then UFSD) to all six. Measured with the
-servers running: 100 s from submitting `SHUTDOWN` through mvsMF to the
-container's exit. The build shuts down that way too.
+`COM P FTPD` / `ENDIF` (and HTTPD, then UFSD) to them. The full ones
+(`SDSTD*`) stop the servers already. Measured with the servers running: 100 s
+from submitting `SHUTDOWN` through mvsMF to the container's exit. The build
+shuts down that way too.
 
 **Traps** (found running OFTPD tests in this image):
 
 - mvsMF puts the submitting user on the job card: a job with `USER=HERC02`
   submitted as `HERC01` runs as `HERC01`. To run as another user, submit as
   that user.
-- `HERC02` is in group `ADMIN` like `HERC01`; the ordinary users are
-  `HERC03` and `HERC04` (group `USER`).
 - A started task's `SYSOUT=*` output is printed and purged at once (class
   A); only a held class such as `H` keeps it readable.
-- BREXX is `BREXX.V2R5M3.RXLIB`. A REXX `/*` comment in column 1 ends an
-  in-stream `DD *`; use `DD DATA,DLM=@@`.
+- A REXX `/*` comment in column 1 ends an in-stream `DD *`; use
+  `DD DATA,DLM=@@`.
+- RAKF's `USERS` member is read at the start of RAKF: a line it refuses
+  (`RAKFUIDS2`) makes the table invalid for the next start too, so change
+  users with RAKF's TSO commands, not by editing the member.
 
 ## vm370
 
@@ -816,7 +827,7 @@ mvs-docker/
 ├── hercules/          hercules image (SDL-Hyperion emulator, base image)
 ├── mvs-dev/           mvs-dev image (headless development container)
 ├── mvsce/             mvsce image (MVS/CE + UFSD + HTTPD + mvsMF + FTPD), mvsce-target
-├── tk5/               tk5 image (TK5, minimal, + UFSD + HTTPD + mvsMF + FTPD via SMP)
+├── tk5/               tk5 image (TK5 Update 6, minimal; UFSD, HTTPD, mvsMF, FTPD as TK5 ships them)
 ├── vm370/             vm370-target (VM/370 CE from rosspatterson/vm370, for CMS work)
 ├── common/            shared scripts and configs
 ├── .github/workflows/ CI: hercules, mvs-dev, mvsce (build, IPL sample, promote)
