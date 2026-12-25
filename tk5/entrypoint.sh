@@ -14,6 +14,17 @@
 
 cd /tk5 || exit 1
 
+# REP101A=default is TK5's full configuration. Its files carry no CMD101A
+# suffix (conf/tk5_default.cnf, scripts/SCR101A_default), while the image's
+# minimal settings give CMD101A=02, which names files that do not exist:
+# so CMD101A is emptied here, as `-e CMD101A=` does by hand.
+if [ "${REP101A:-}" = default ]; then
+    if [ -n "${CMD101A:-}" ]; then
+        echo "[*] REP101A=default takes no CMD101A: ignoring CMD101A=${CMD101A}"
+    fi
+    export CMD101A=
+fi
+
 # The start script local_conf/ipl.rc runs: TK5's minimal one, or its
 # standard one for REP101A=default (TK5's full configuration).
 if [ "${REP101A:-}" = default ] && [ "${TK5_START_SCRIPT:-STARTMIN}" = STARTMIN ]; then
