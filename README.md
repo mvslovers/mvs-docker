@@ -622,7 +622,11 @@ no `/zosmf/test`, which only development builds serve.
 "Start MVS with a minimal configuration"): IEA101A is answered with
 `R 00,CMD=02`, so TCAM, MF1, JRP and SNASOL do not start and the NCPs are
 not loaded. `-e REP101A=default` gives the full TK5 back, the servers
-included.
+included: the entrypoint empties CMD101A for it (TK5's full files have no
+`02` suffix), and it runs TK5's `STARTSTD`. Measured on the Update 6 image:
+mvsMF, TSO and FTP answer, and the servers come up with the full start. No
+`CMD101A=` has to be passed by hand. The full configuration's shutdown is
+not verified (see Shutdown below).
 
 **What `tk5/setup_tk5.py` does at build time** (no install, nothing is
 copied from a release package):
@@ -684,6 +688,14 @@ servers, which kept JES2 from `$HASP099`; the image adds `IF FTPD` /
 (`SDSTD*`) stop the servers already. Measured with the servers running: 100 s
 from submitting `SHUTDOWN` through mvsMF to the container's exit. The build
 shuts down that way too.
+
+**Shutdown with `REP101A=default` is not verified and does not work yet.**
+Measured on the Update 6 image (an own container, not CI): the `SHUTDOWN` job
+ends at once, TK5's `scripts/shutdown` waits 30 s and sends
+`f bsppilot,shutnow`, and BSPPILOT answers nothing; the container was still
+running more than 5 minutes after the job. Until this is fixed, do not read
+the full configuration as shutting down cleanly; how `docker stop` ends it
+is not measured either.
 
 **Traps** (found running OFTPD tests in this image):
 

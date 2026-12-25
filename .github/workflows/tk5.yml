@@ -94,9 +94,22 @@ jobs:
           done
           echo "mvsMF after $(( $(date +%s) - start ))s: $v"
           case "$v" in *"\"zosmf_full_version\": \"$mvsmf\""*|*"\"zosmf_full_version\":\"$mvsmf\""*) ;; *) docker logs --tail 50 mvs 2>&1; echo "mvsMF does not report $mvsmf"; exit 1 ;; esac
-          greet=$(timeout 30 bash -c 'exec 3<>/dev/tcp/localhost/2121; head -c 3 <&3' || true)
-          echo "FTP greeting after $(( $(date +%s) - start ))s: $greet"
-          [ "$greet" = 220 ] || { echo "FTPD did not greet"; exit 1; }
+          # FTPD may not listen yet. Until it does, Docker's port proxy accepts
+          # the connection and closes it empty, so a single try can fail on a
+          # healthy image: retry until the 220 greeting, up to a fixed deadline.
+          # A missing FTPD still fails the job.
+          greet=
+          tries=0
+          deadline=$(( $(date +%s) + 120 ))
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            tries=$(( tries + 1 ))
+            greet=$(timeout 5 bash -c 'exec 3<>/dev/tcp/localhost/2121; head -c 3 <&3' 2>/dev/null || true)
+            [ "$greet" = 220 ] && break
+            [ "$(docker inspect -f '{{.State.Status}}' mvs 2>/dev/null)" = running ] || break
+            sleep 2
+          done
+          echo "FTP greeting after $(( $(date +%s) - start ))s, $tries attempt(s): $greet"
+          [ "$greet" = 220 ] || { docker logs --tail 50 mvs 2>&1 || true; echo "FTPD did not greet"; exit 1; }
           docker logs mvs 2>&1 | grep -q 'IKT005I TCAS IS INITIALIZED' || { echo "TSO not up"; exit 1; }
           docker logs mvs 2>&1 | grep -E 'UFSD001I|HTTPD001I|FTPD001I|HTTPD004I|FTPD004I'
           banner=$(docker logs mvs 2>&1 | grep -m 1 HHC01413I)
