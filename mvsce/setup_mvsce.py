@@ -10,9 +10,9 @@ this script does not install. Its content is checked instead.
 The MVP install provides everything this image needs apart from the load
 modules themselves:
 
-  MVSLOVER.UFSD.LOADLIB        UFSD load library (STEPLIB of the UFSD procs)
+  UFSD.AUFSDLOD                UFSD load library (STEPLIB of the UFSD procs)
   HTTPD.LINKLIB                HTTPD load library, mvsMF lives in it too
-  MVSLOVER.FTPD.LOADLIB        FTPD load library
+  FTPD.AFTPDLOD                FTPD load library
   SYS2.PROCLIB(UFSD,UFSDCLNP)  STC procedures
   SYS2.PROCLIB(HTTPD)          STC procedure, incl. HASPCKPT/HASPACE1
   SYS2.PARMLIB(FTPDPRM0)       FTPD configuration, port 2121
@@ -96,10 +96,10 @@ PRINTER = '/MVSCE/printers/prt00e.txt'    # JES2 PRINTER1, class A
 
 # (xmit file, job name, target load library)
 MODULES = [
-    ('/tmp/ufsd.xmit',  'UFSDRCV',  'MVSLOVER.UFSD.LOADLIB'),
+    ('/tmp/ufsd.xmit',  'UFSDRCV',  'UFSD.AUFSDLOD'),
     ('/tmp/httpd.xmit', 'HTTPDRCV', 'HTTPD.LINKLIB'),
     ('/tmp/mvsmf.xmit', 'MVSMFRCV', 'HTTPD.LINKLIB'),
-    ('/tmp/ftpd.xmit',  'FTPDRCV',  'MVSLOVER.FTPD.LOADLIB'),
+    ('/tmp/ftpd.xmit',  'FTPDRCV',  'FTPD.AFTPDLOD'),
 ]
 
 # The z/OSMF routes as mvsMF documents them (docs/installation.md, "Register
@@ -129,7 +129,7 @@ FTPD_PROC = """\
 //* FTPD - written by mvsce (mvslovers/mvs-docker)
 //*
 //FTPD     EXEC PGM=FTPD,REGION=8M,TIME=1440
-//STEPLIB  DD  DISP=SHR,DSN=MVSLOVER.FTPD.LOADLIB
+//STEPLIB  DD  DISP=SHR,DSN=FTPD.AFTPDLOD
 //SYSUDUMP DD  SYSOUT=*
 //STDOUT   DD  SYSOUT=*
 //STDERR   DD  SYSOUT=*
@@ -345,7 +345,7 @@ def list_catalog(herc):
     goes into the build log, so the names are read from the image itself.
     """
     log('Listing the catalog entries of the product qualifiers...')
-    levels = ('MVSLOVER', 'UFSD', 'FTPD', 'HTTPD', 'MVSMF', 'SYS2')
+    levels = ('UFSD', 'FTPD', 'HTTPD', 'MVSMF', 'SYS2')
     steps = ''.join(f' LISTCAT LEVEL({lvl}) NONVSAM\n' for lvl in levels)
     jcl = f"""{jobcard('CATLIST', 'CATALOG LIST')}
 //LIST     EXEC PGM=IDCAMS
