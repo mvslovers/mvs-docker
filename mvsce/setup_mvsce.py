@@ -44,8 +44,9 @@ The build runs in one Hercules session, the IPL of the base image.
      FACILITY SVC244 and nothing else; STCGROUP would hold ALTER on all data
      sets. In group USER HTTPD stops with HTTPD012E and FTPD runs without
      APF authorization.
-     It also gives IBMUSER and MVSCE01 the SPECIAL flag in USERS, which
-     RAKF requires for ADDUSER, PERMIT and the like.
+     The base image already gives IBMUSER and MVSCE01 the SPECIAL flag in
+     USERS, which RAKF requires for ALTUSER, PERMIT and the like; the build
+     checks it and does not write USERS.
   6. Starts all three and checks what is actually running: the UFSD000I,
      HTTPD000I and FTPD000I banners against UFSD_VERSION / HTTPD_VERSION /
      FTPD_VERSION, no RAKF0004 / HTTPD004W / FTPD004W for either server,
@@ -1197,7 +1198,7 @@ def main():
     purge_spool(herc)
     shutdown_mvs(herc, ['FTPD', 'HTTPD', 'UFSD'])
 
-    # the printed job output (and the ADDUSER card) stays out of the image
+    # the printed job output (and the ALTUSER card) stays out of the image
     for name in os.listdir(os.path.dirname(PRINTER)):
         open(os.path.join(os.path.dirname(PRINTER), name), 'w').close()
 
