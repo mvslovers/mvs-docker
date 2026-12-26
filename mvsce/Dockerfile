@@ -18,19 +18,24 @@
 # exception is RAKF_VERSION, which also needs new RAKF_ZIP_SHA256 and
 # RAKF_IEZCTGPL_SHA256 values (sha256sum of the two downloads).
 #
-# Hercules is replaced as well. MVS/CE 3.0.0 carries the Hercules of
-# mainframed767/hercules as of March 2026 (4.10.0.11668, g5081b9ea), which
-# predates the console fixes SDL-Hercules-390/hyperion#889 (a lost wakeup in
-# the 3215-C console that can hang the IPL) and #893 (console input queued
-# until the guest has read it), the X'75' TCP/IP fixes #864, #870, #875,
-# #885 and #895 the servers depend on, and #907 (a PCI raised twice for a
-# write CCW, which made JES2 4.0 skip blocks of 24 print lines). The stage
-# below builds Hyperion at HERCULES_REF into the very prefix MVS/CE uses,
-# so /mvs.sh, PATH and LD_LIBRARY_PATH stay as they are. Drop the stage
-# once mainframed767/mvsce itself reports a Hercules at or after
-# HERCULES_REF.
+# Hercules is replaced as well. The MVS/CE base carries the Hercules of
+# mainframed767/hercules, which predates the console fixes
+# SDL-Hercules-390/hyperion#889 (a lost wakeup in the 3215-C console that can
+# hang the IPL) and #893 (console input queued until the guest has read it),
+# the X'75' TCP/IP fixes #864, #870, #875, #885 and #895 the servers depend
+# on, and #907 (a PCI raised twice for a write CCW, which made JES2 4.0 skip
+# blocks of 24 print lines). On MVS/CE 4.1.2 the base's Hercules stops with
+# "Illegal instruction" (exit 132) on hosts without the instructions it was
+# built for, so the stage stays for 4.1.2 as well. The stage below builds
+# Hyperion at HERCULES_REF into the very prefix MVS/CE uses, so /mvs.sh, PATH
+# and LD_LIBRARY_PATH stay as they are. Drop the stage once the base's
+# Hercules starts on a generic x86-64 host and reports a Hercules at or
+# after HERCULES_REF.
 
-ARG MVSCE_VERSION=3.0.0
+ARG MVSCE_VERSION=4.1.2
+# Index digest of mainframed767/mvsce:${MVSCE_VERSION} (linux/amd64 and
+# linux/arm64). A tag is not pinned: the base is rebuilt under the same tag.
+ARG MVSCE_DIGEST=sha256:33263ddf32fda22bb9fe21b851cbdf856c88f2de2742f82095f2268f1b5ab253
 ARG HERCULES_REF=7607b082de6abfdcf0582bfa90dd2292a94cc721
 ARG HERCULES_REPO=https://github.com/SDL-Hercules-390/hyperion.git
 
@@ -73,9 +78,10 @@ RUN opt_configure_optimization="-O3" \
       --no-envscript --no-bashrc \
       --prefix=/home/hercules/herctest/herc4x
 
-FROM mainframed767/mvsce:${MVSCE_VERSION}
+FROM mainframed767/mvsce:${MVSCE_VERSION}@${MVSCE_DIGEST}
 
 ARG MVSCE_VERSION
+ARG MVSCE_DIGEST
 ARG HERCULES_REF
 ARG HERCULES_REPO
 ARG UFSD_VERSION=1.4.0
