@@ -337,6 +337,48 @@ def check_hercules(herc, expected):
             fail(herc, f'Hercules was built without {feature}')
 
 
+def list_catalog(herc):
+    """The catalog entries of the qualifiers the products install into.
+
+    The base image's own library names are not known to this script; the
+    install of UFSD failed on a library that 4.1.2 does not have. The listing
+    goes into the build log, so the names are read from the image itself.
+    """
+    log('Listing the catalog entries of the product qualifiers...')
+    levels = ('MVSLOVER', 'UFSD', 'FTPD', 'HTTPD', 'MVSMF', 'SYS2')
+    steps = ''.join(f' LISTCAT LEVEL({lvl}) NONVSAM\n' for lvl in levels)
+    jcl = f"""{jobcard('CATLIST', 'CATALOG LIST')}
+//LIST     EXEC PGM=IDCAMS
+//SYSPRINT DD SYSOUT=*
+//SYSIN    DD *
+{steps}/*
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    # IDCAMS ends RC 4 or 8 when a level has no entries; the listing is the
+    # point here, so every such CC is accepted.
+    run_job(herc, 'CATLIST', lambda: submit_ascii(jcl),
+            [('LIST', ('00000', '00004', '00008'))])
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if text.count('IDC0001I') >= len(levels):
+            break
+        time.sleep(2)
+    names = []
+    for line in text.splitlines():
+        if re.search(r'\b(NONVSAM|ALIAS|CLUSTER|PAGESPACE)\b', line) or 'IDC' in line:
+            names.append(line.rstrip())
+    log(f'  {len(names)} catalog lines from {len(levels)} levels:')
+    for line in names[:200]:
+        log(f'  | {line}')
+
+
 def install_modules(herc, xmit, name, target):
     """RECEIVE an XMIT into a temporary library, copy it over target."""
     with open(xmit, 'rb') as f:
@@ -1013,6 +1055,8 @@ def main():
     herc = start_hercules(1)
     sfr_len, sec_len = check_rakf_content(herc, 'RAKFBASE')
     check_running_rakf(herc, 'RAKFRUN', sfr_len, sec_len)
+
+    list_catalog(herc)
 
     # UFSD and HTTPD are installed but not started, so the libraries are
     # free for DISP=OLD.
