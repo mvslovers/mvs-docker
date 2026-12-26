@@ -787,62 +787,63 @@ EXIT 0
     run_job(herc, 'ALTUSERS', lambda: submit_ascii(jcl),
             [f'ALT{u}' for u in pws])
 
-    # Ascending order on columns 1-60 with the universal (blank group)
-    # line first, or RAKF rejects the whole table.
+    # The facility profiles the servers and mvsMF need are in the table of
+    # the base image already (FTPAUTH, SVC244, MVSMF.CONSOLE). The job checks
+    # them and writes nothing: the first build that ran the profile steps
+    # found FTPAUTH defined already. The REXX always ends RC 0; the check is
+    # below, so the lines it prints are in the log either way.
     rexx = """
-/* REXX - insert FTPAUTH and SVC244/STARTED into PROFILES, in order */
+/* REXX - the facility profiles the servers and mvsMF need */
 ADDRESS TSO
 "ALLOC F(PRF) DA('SYS1.SECURE.CNTL(PROFILES)') SHR REUSE"
 "EXECIO * DISKR PRF (STEM IN. FINIS"
-new.1 = LEFT('FACILITYFTPAUTH', 60) || 'NONE'
-new.2 = LEFT(LEFT('FACILITYFTPAUTH', 52) || 'ADMIN', 60) || 'READ'
-new.3 = LEFT(LEFT('FACILITYSVC244', 52) || 'STARTED', 60) || 'READ'
-new.0 = 3
-o = 0; k = 1
-DO i = 1 TO in.0
-  IF POS('FACILITYFTPAUTH ', in.i) = 1 THEN EXIT 8
-  DO WHILE k <= new.0 & LEFT(in.i, 60) >> LEFT(new.k, 60)
-    o = o + 1; out.o = new.k; k = k + 1
-  END
-  o = o + 1; out.o = in.i
-END
-DO WHILE k <= new.0
-  o = o + 1; out.o = new.k; k = k + 1
-END
-out.0 = o
-"EXECIO" out.0 "DISKW PRF (STEM OUT. FINIS"
 "FREE F(PRF)"
+ftpauth = 0
+svc244 = 0
+console = 0
+DO i = 1 TO in.0
+  l = LEFT(in.i, 80)
+  IF POS('FACILITYFTPAUTH', l) = 1 THEN DO
+    ftpauth = 1
+    SAY 'PRFDUMP' i LENGTH(in.i) l
+  END
+  IF POS('FACILITYSVC244', l) = 1 THEN DO
+    svc244 = 1
+    SAY 'PRFDUMP' i LENGTH(in.i) l
+  END
+  IF POS('FACILITYMVSMF.CONSOLE', l) = 1 THEN DO
+    console = 1
+    SAY 'PRFDUMP' i LENGTH(in.i) l
+  END
+END
+SAY 'PRFDUMP RECORDS' in.0 'FTPAUTH' ftpauth 'SVC244' svc244 'CONSOLE' console
 EXIT 0
 """
-    run_job(herc, 'FTPAUTH',
-            lambda: submit_ascii(brexx_job('FTPAUTH', 'FTPAUTH', rexx,
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, 'PRFCHK',
+            lambda: submit_ascii(brexx_job('PRFCHK', 'FACILITY PROFILES CHECK', rexx,
                                            'RAKFADM')),
             ['REXX'])
-
-    jcl = f"""{jobcard('RDEFCON', 'MVSMF CONSOLE PROFILE', 'RAKFADM')}
-//RDEF     EXEC PGM=IKJEFT01,REGION=4096K
-//SYSPRINT DD  SYSOUT=*
-//SYSTERM  DD  SYSOUT=*
-//SYSTSPRT DD  SYSOUT=*
-//SYSTSIN  DD  *
-RDEFINE MVSMF.CONSOLE CLASS(FACILITY) UACC(NONE)
-/*
-//PERM     EXEC PGM=IKJEFT01,REGION=4096K
-//SYSPRINT DD  SYSOUT=*
-//SYSTERM  DD  SYSOUT=*
-//SYSTSPRT DD  SYSOUT=*
-//SYSTSIN  DD  *
-PERMIT MVSMF.CONSOLE CLASS(FACILITY) ID(IBMUSER) ACCESS(READ)
-/*
-"""
-    run_job(herc, 'RDEFCON', lambda: submit_ascii(jcl), ['RDEF', 'PERM'])
-
-    since = len(read_log())
-    console(herc, 'RAKFLOAD', 'S RAKFUSER', 'S RAKFPROF')
-    for msg in ('RAKFUIDS4  USER TABLE UPDATED', 'RAKFPROF7  RAKF PROFILES UPDATED'):
-        if not wait_for_string(msg, START_TIMEOUT, since):
-            fail(herc, f'RAKF reload: {msg} not seen')
-        log(f'  {msg}')
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'PRFDUMP RECORDS' in text:
+            break
+        time.sleep(2)
+    for line in text.splitlines():
+        if 'PRFDUMP' in line:
+            log(f'  | {line.rstrip()}')
+    m = re.search(r'PRFDUMP RECORDS \d+ FTPAUTH (\d) SVC244 (\d) CONSOLE (\d)', text)
+    if not m or m.groups() != ('1', '1', '1'):
+        fail(herc, 'the base image lacks a facility profile the servers need '
+                   '(FTPAUTH, SVC244, MVSMF.CONSOLE)')
+    log('  facility profiles FTPAUTH, SVC244 and MVSMF.CONSOLE are in the base image')
     return pws['FTPD']
 
 
