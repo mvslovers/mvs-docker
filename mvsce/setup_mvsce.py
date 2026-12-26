@@ -379,6 +379,56 @@ def list_catalog(herc):
         log(f'  | {line}')
 
 
+def dump_procs(herc):
+    """The DSN= and STEPLIB lines of the product procedures of the base image.
+
+    The running UFSD is the one of the base's own procedure, and the install
+    of a release into a library the procedure does not read changes nothing,
+    so the library each procedure reads is printed into the build log.
+    """
+    log('Listing the STEPLIB of the product procedures...')
+    rexx = """
+/* REXX - the DSN and STEPLIB lines of the product procedures */
+ADDRESS TSO
+DO m = 1 TO 4
+  mem = WORD('UFSD UFSDCLNP FTPD HTTPD', m)
+  "ALLOC F(PRC) DA('SYS2.PROCLIB(" || mem || ")') SHR REUSE"
+  IF RC <> 0 THEN DO
+    SAY 'PROCDUMP' mem 'NOT ALLOCATED'
+    ITERATE
+  END
+  "EXECIO * DISKR PRC (STEM P. FINIS"
+  "FREE F(PRC)"
+  DO i = 1 TO P.0
+    IF POS('DSN=', P.i) > 0 | POS('STEPLIB', P.i) > 0 THEN SAY 'PROCDUMP' mem i LEFT(P.i, 72)
+  END
+END
+SAY 'PROCDUMP END'
+EXIT 0
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, 'PROCDMP', lambda: submit_ascii(brexx_job('PROCDMP', 'PROCLIB DUMP', rexx,
+                                                            'RAKFADM')),
+            ['REXX'])
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'PROCDUMP END' in text:
+            break
+        time.sleep(2)
+    lines = [l.rstrip() for l in text.splitlines() if 'PROCDUMP' in l]
+    for line in lines[:80]:
+        log(f'  | {line}')
+    if 'PROCDUMP END' not in text:
+        fail(herc, 'PROCDMP: the procedures were not listed')
+
+
 def install_modules(herc, xmit, name, target):
     """RECEIVE an XMIT into a temporary library, copy it over target."""
     with open(xmit, 'rb') as f:
@@ -1109,6 +1159,7 @@ def main():
     check_running_rakf(herc, 'RAKFRUN', sfr_len, sec_len)
 
     list_catalog(herc)
+    dump_procs(herc)
 
     # UFSD and HTTPD are installed but not started, so the libraries are
     # free for DISP=OLD.
