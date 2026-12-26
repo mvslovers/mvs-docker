@@ -664,10 +664,14 @@ def dump_users(herc, name):
 ADDRESS TSO
 "ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
 "EXECIO * DISKR USR (STEM IN. FINIS"
-DO i = 1 TO in.0
-  IF i <= 4 | POS('IBMUSER', in.i) > 0 | POS('MVSCE01', in.i) > 0 THEN SAY 'USERSDUMP' i LENGTH(in.i) '|' in.i '|'
+n = in.0
+SAY 'USERSDUMP RECORDS' n
+DO i = 1 TO n
+  l = in.i
+  IF i <= 4 THEN SAY 'USERSDUMP' i LENGTH(l) l
+  IF POS('IBMUSER', l) > 0 THEN SAY 'USERSDUMP' i LENGTH(l) l
+  IF POS('MVSCE01', l) > 0 THEN SAY 'USERSDUMP' i LENGTH(l) l
 END
-SAY 'USERSDUMP RECORDS' in.0
 "FREE F(USR)"
 EXIT 0
 """
