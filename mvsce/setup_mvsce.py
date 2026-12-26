@@ -723,8 +723,11 @@ def setup_rakf(herc):
     (column 30 of USERS) for ADDUSER and the other administration commands;
     MVS/CE's USERS has IBMUSER and MVSCE01 with the operations flag only,
     so all the lines of exactly those two users (one per group) get the
-    SPECIAL flag first (the job ends RC 8 unless both users are found; no
-    other user is touched), and S RAKFUSER follows, since the job's authority is the one in the loaded table.
+    SPECIAL flag first: the basic record of each (column 10 = 1, the
+    connect records of column 10 = 2 are left alone; the reload of the
+    table rejects a flag there, RAKFUIDS2). The job ends RC 8 unless
+    both users are found; no other user is touched. S RAKFUSER follows,
+    since the job's authority is the one in the loaded table.
 
     Both sign on with PASSCHK=NO and never use the password, so it is
     random and not kept. FTPAUTH is granted to ADMIN only, so the FTPD
@@ -747,7 +750,7 @@ DO i = 1 TO in.0
   out.i = l
   IF LEFT(l, 1) = '*' THEN ITERATE
   u = STRIP(LEFT(l, 8))
-  IF u = 'IBMUSER' | u = 'MVSCE01' THEN DO
+  IF ((u = 'IBMUSER') | (u = 'MVSCE01')) & (SUBSTR(l, 10, 1) = '1') THEN DO
     out.i = LEFT(l, 28) || ' Y' || SUBSTR(l, 31)
     found = found u
   END
