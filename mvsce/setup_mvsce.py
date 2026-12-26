@@ -734,7 +734,10 @@ DO i = 1 TO U.0
   t = U.i
   /* basic (1) and connect (2) records only; the first 30 bytes, up to the
      SPECIAL flag; other records are not printed */
-  IF SUBSTR(t, 9, 1) = '1' | SUBSTR(t, 9, 1) = '2' THEN SAY 'INV USR' i LEFT(t, 30)
+  IF SUBSTR(t, 9, 1) = '1' | SUBSTR(t, 9, 1) = '2' THEN DO
+    t2 = LEFT(t, 30)
+    SAY 'INV USR' i t2
+  END
 END
 "ALLOC F(PRM) DA('SYS1.PARMLIB(COMMND00)') SHR REUSE"
 "EXECIO * DISKR PRM (STEM C. FINIS"
