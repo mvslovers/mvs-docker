@@ -720,14 +720,11 @@ def setup_rakf(herc):
     SYS1.SECURE.SHADOW), profiles are edited in SYS1.SECURE.CNTL(PROFILES).
     Both need the RAKFADM group; IBMUSER's default group ADMIN has no
     access to SYS1.SECURE.*. RAKF also wants the SPECIAL authority
-    (column 30 of USERS) for ADDUSER and the other administration commands;
-    MVS/CE's USERS has IBMUSER and MVSCE01 with the operations flag only,
-    so all the lines of exactly those two users (one per group) get the
-    SPECIAL flag first: the basic record of each (column 9 = 1, the
-    connect records of column 9 = 2 are left alone; the reload of the
-    table rejects a flag there, RAKFUIDS2). The job ends RC 8 unless
-    both users are found; no other user is touched. S RAKFUSER follows,
-    since the job's authority is the one in the loaded table.
+    (column 30 of the basic record, column 9 = 1) for ADDUSER and the other
+    administration commands. The table of the 4.1.2 base already gives
+    IBMUSER and MVSCE01 that flag: the build checks it and leaves USERS as
+    it is. Writing the table back was tried and the reload rejected it
+    (RAKFUIDS2), so USERS is not written here.
 
     Both sign on with PASSCHK=NO and never use the password, so it is
     random and not kept. FTPAUTH is granted to ADMIN only, so the FTPD
@@ -740,38 +737,28 @@ def setup_rakf(herc):
               + ''.join(secrets.choice(alphabet) for _ in range(7))
            for u in ('FTPD', 'HTTPD')}
     rexx = """
-/* REXX - SPECIAL (col 30) for IBMUSER and MVSCE01 only */
+/* REXX - SPECIAL (col 30) of the basic records of IBMUSER and MVSCE01 */
 ADDRESS TSO
 "ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
 "EXECIO * DISKR USR (STEM IN. FINIS"
+"FREE F(USR)"
 found = ''
 DO i = 1 TO in.0
   l = LEFT(in.i, 80)
-  out.i = in.i      /* unchanged records keep their length */
   IF LEFT(l, 1) = '*' THEN ITERATE
   u = STRIP(LEFT(l, 8))
   IF ((u = 'IBMUSER') | (u = 'MVSCE01')) & (SUBSTR(l, 9, 1) = '1') THEN DO
-    out.i = LEFT(l, 28) || ' Y' || SUBSTR(l, 31)
-    found = found u
+    IF SUBSTR(l, 30, 1) = 'Y' THEN found = found u
+    ELSE SAY 'NO SPECIAL FLAG FOR' u
   END
 END
 IF POS('IBMUSER', found) = 0 | POS('MVSCE01', found) = 0 THEN EXIT 8
-out.0 = in.0
-"EXECIO" out.0 "DISKW USR (STEM OUT. FINIS"
-"FREE F(USR)"
 EXIT 0
 """
-    dump_users(herc, 'USRBEF')
-    # The base image's own table, before any edit: does the reload work?
-    since = len(read_log())
-    console(herc, 'RAKFBASE', 'S RAKFUSER')
-    base_ok = wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since)
-    log(f'  RAKF reload of the base table: {"UPDATED" if base_ok else "NOT UPDATED"}')
-    run_job(herc, 'USRSPEC',
-            lambda: submit_ascii(brexx_job('USRSPEC', 'USERS SPECIAL', rexx,
+    run_job(herc, 'USRCHK',
+            lambda: submit_ascii(brexx_job('USRCHK', 'USERS SPECIAL CHECK', rexx,
                                            'RAKFADM')),
             ['REXX'])
-    dump_users(herc, 'USRAFT')
     since = len(read_log())
     console(herc, 'RAKFUSR', 'S RAKFUSER')
     if not wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since):
