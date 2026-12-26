@@ -653,6 +653,47 @@ EXIT 0
             ['REXX'])
 
 
+def dump_users(herc, name):
+    """The records of SYS1.SECURE.CNTL(USERS) as the RAKF reload reads them:
+    the first records, and every record of the two users the build edits.
+    Printed into the build log, so the format of the image's table is read
+    from the image itself (RAKFUIDS2 rejected the table of the first run).
+    """
+    rexx = """
+/* REXX - the USERS table as it is */
+ADDRESS TSO
+"ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
+"EXECIO * DISKR USR (STEM IN. FINIS"
+DO i = 1 TO in.0
+  IF i <= 4 | POS('IBMUSER', in.i) > 0 | POS('MVSCE01', in.i) > 0 THEN SAY 'USERSDUMP' i LENGTH(in.i) '|' in.i '|'
+END
+SAY 'USERSDUMP RECORDS' in.0
+"FREE F(USR)"
+EXIT 0
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, name, lambda: submit_ascii(brexx_job(name, 'USERS DUMP', rexx, 'RAKFADM')),
+            ['REXX'])
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'USERSDUMP RECORDS' in text:
+            break
+        time.sleep(2)
+    lines = [l.rstrip() for l in text.splitlines() if 'USERSDUMP' in l]
+    log(f'  {name}: {len(lines)} lines')
+    for line in lines[:60]:
+        log(f'  | {line}')
+    if 'USERSDUMP RECORDS' not in text:
+        fail(herc, f'{name}: the USERS table was not dumped')
+
+
 def setup_rakf(herc):
     """RAKF users for FTPD and HTTPD, FTPAUTH, and the mvsMF console profile.
 
@@ -713,10 +754,12 @@ out.0 = in.0
 "FREE F(USR)"
 EXIT 0
 """
+    dump_users(herc, 'USRBEF')
     run_job(herc, 'USRSPEC',
             lambda: submit_ascii(brexx_job('USRSPEC', 'USERS SPECIAL', rexx,
                                            'RAKFADM')),
             ['REXX'])
+    dump_users(herc, 'USRAFT')
     since = len(read_log())
     console(herc, 'RAKFUSR', 'S RAKFUSER')
     if not wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since):
