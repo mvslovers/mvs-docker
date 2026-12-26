@@ -716,8 +716,9 @@ def setup_rakf(herc):
     PROFILES edit below. The operations authority stays N, so neither can
     log in as an operator.
 
-    Users are added with ADDUSER (the password goes to
-    SYS1.SECURE.SHADOW), profiles are edited in SYS1.SECURE.CNTL(PROFILES).
+    The users FTPD and HTTPD come with the base image, in group STARTED.
+    Their password is set with ALTUSER (it goes to SYS1.SECURE.SHADOW);
+    profiles are edited in SYS1.SECURE.CNTL(PROFILES).
     Both need the RAKFADM group; IBMUSER's default group ADMIN has no
     access to SYS1.SECURE.*. RAKF also wants the SPECIAL authority
     (column 30 of the basic record, column 9 = 1) for ADDUSER and the other
@@ -729,7 +730,7 @@ def setup_rakf(herc):
     Both sign on with PASSCHK=NO and never use the password, so it is
     random and not kept. FTPAUTH is granted to ADMIN only, so the FTPD
     user itself cannot log in over FTP. One step per user, so each
-    ADDUSER has a condition code of its own.
+    ALTUSER has a condition code of its own.
     """
     log('Setting up RAKF (users FTPD and HTTPD, facility FTPAUTH)...')
     alphabet = string.ascii_uppercase + string.digits
@@ -737,22 +738,30 @@ def setup_rakf(herc):
               + ''.join(secrets.choice(alphabet) for _ in range(7))
            for u in ('FTPD', 'HTTPD')}
     rexx = """
-/* REXX - SPECIAL (col 30) of the basic records of IBMUSER and MVSCE01 */
+/* REXX - SPECIAL (col 30) of the basic records of IBMUSER and MVSCE01,
+   and the group STARTED of the basic records of FTPD and HTTPD */
 ADDRESS TSO
 "ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
 "EXECIO * DISKR USR (STEM IN. FINIS"
 "FREE F(USR)"
 found = ''
+started = ''
 DO i = 1 TO in.0
   l = LEFT(in.i, 80)
   IF LEFT(l, 1) = '*' THEN ITERATE
+  IF SUBSTR(l, 9, 1) <> '1' THEN ITERATE
   u = STRIP(LEFT(l, 8))
-  IF ((u = 'IBMUSER') | (u = 'MVSCE01')) & (SUBSTR(l, 9, 1) = '1') THEN DO
+  IF (u = 'IBMUSER') | (u = 'MVSCE01') THEN DO
     IF SUBSTR(l, 30, 1) = 'Y' THEN found = found u
     ELSE SAY 'NO SPECIAL FLAG FOR' u
   END
+  IF (u = 'FTPD') | (u = 'HTTPD') THEN DO
+    IF SUBSTR(l, 10, 7) = 'STARTED' THEN started = started u
+    ELSE SAY 'NOT IN GROUP STARTED:' u
+  END
 END
 IF POS('IBMUSER', found) = 0 | POS('MVSCE01', found) = 0 THEN EXIT 8
+IF POS('FTPD', started) = 0 | POS('HTTPD', started) = 0 THEN EXIT 8
 EXIT 0
 """
     run_job(herc, 'USRCHK',
@@ -764,19 +773,19 @@ EXIT 0
     if not wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since):
         fail(herc, 'RAKF reload: RAKFUIDS4  USER TABLE UPDATED not seen')
 
-    steps = ''.join(f"""//ADD{u:<5} EXEC PGM=IKJEFT01,REGION=4096K
+    steps = ''.join(f"""//ALT{u:<5} EXEC PGM=IKJEFT01,REGION=4096K
 //SYSPRINT DD  SYSOUT=*
 //SYSTERM  DD  SYSOUT=*
 //SYSIN    DD  DUMMY
 //SYSTSPRT DD  SYSOUT=*
 //SYSTSIN  DD  *
- ADDUSER {u} PASSWORD({pw}) DFLTGRP(STARTED) NOOPERATIONS
+ ALTUSER {u} PASSWORD({pw})
 /*
 """ for u, pw in pws.items())
-    jcl = f"""{jobcard('ADDUSERS', 'ADDUSER FTPD HTTPD', 'RAKFADM')}
+    jcl = f"""{jobcard('ALTUSERS', 'ALTUSER FTPD HTTPD', 'RAKFADM')}
 {steps}"""
-    run_job(herc, 'ADDUSERS', lambda: submit_ascii(jcl),
-            [f'ADD{u}' for u in pws])
+    run_job(herc, 'ALTUSERS', lambda: submit_ascii(jcl),
+            [f'ALT{u}' for u in pws])
 
     # Ascending order on columns 1-60 with the universal (blank group)
     # line first, or RAKF rejects the whole table.
