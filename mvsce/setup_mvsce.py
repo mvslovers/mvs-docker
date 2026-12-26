@@ -709,6 +709,70 @@ EXIT 0
             ['REXX'])
 
 
+def dump_inventory(herc):
+    """Read-only inventory of what the base image carries: the facility and
+    STARTED lines of PROFILES, the USERS records, and the COMMND00 and
+    IEASYS00 statements. Printed into the build log for the difference list;
+    it changes nothing and checks nothing.
+    """
+    log('Listing the RAKF profiles, users and PARMLIB of the base image...')
+    rexx = """
+/* REXX - read-only inventory for the difference list */
+ADDRESS TSO
+"ALLOC F(PRF) DA('SYS1.SECURE.CNTL(PROFILES)') SHR REUSE"
+"EXECIO * DISKR PRF (STEM P. FINIS"
+"FREE F(PRF)"
+DO i = 1 TO P.0
+  t = P.i
+  IF POS('FACILITY', t) > 0 | POS('STARTED', t) > 0 THEN SAY 'INV PRF' i t
+END
+"ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
+"EXECIO * DISKR USR (STEM U. FINIS"
+"FREE F(USR)"
+DO i = 1 TO U.0
+  t = LEFT(U.i, 30)   /* up to the SPECIAL flag; never the rest */
+  SAY 'INV USR' i t
+END
+"ALLOC F(PRM) DA('SYS1.PARMLIB(COMMND00)') SHR REUSE"
+"EXECIO * DISKR PRM (STEM C. FINIS"
+"FREE F(PRM)"
+DO i = 1 TO C.0
+  t = C.i
+  SAY 'INV CMD' i t
+END
+"ALLOC F(PRM) DA('SYS1.PARMLIB(IEASYS00)') SHR REUSE"
+"EXECIO * DISKR PRM (STEM E. FINIS"
+"FREE F(PRM)"
+DO i = 1 TO E.0
+  t = E.i
+  SAY 'INV IEA' i t
+END
+SAY 'INV END'
+EXIT 0
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, 'INVDMP', lambda: submit_ascii(brexx_job('INVDMP', 'BASE INVENTORY', rexx,
+                                                           'RAKFADM')),
+            ['REXX'])
+    text = ''
+    start = time.time()
+    while time.time() - start < 90:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'INV END' in text:
+            break
+        time.sleep(2)
+    if 'INV END' not in text:
+        fail(herc, 'INVDMP: the base inventory was not listed')
+    for line in text.splitlines():
+        if 'INV ' in line:
+            log(f'  | {line.strip()}')
+
+
 def dump_users(herc, name):
     """The records of SYS1.SECURE.CNTL(USERS) as the RAKF reload reads them:
     the first records, and every record of the two users the build edits.
@@ -1177,6 +1241,7 @@ def main():
 
     list_catalog(herc)
     dump_procs(herc)
+    dump_inventory(herc)
 
     # UFSD and HTTPD are installed but not started, so the libraries are
     # free for DISP=OLD.
