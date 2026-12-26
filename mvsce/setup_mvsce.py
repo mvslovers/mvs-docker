@@ -956,10 +956,15 @@ def check_ftpd(herc, expected, since, ftpd_pw):
     for bad in ('FTPD004W', 'FTPD004E', 'APF SETUP FAILED'):
         if bad in started:
             fail(herc, f'FTPD start reports {bad}')
-    if 'FTPD004I STC IDENTITY SET TO FTPD/USER' not in started:
-        fail(herc, 'FTPD did not switch to FTPD/USER (no FTPD004I)')
-    log('  FTPD004I STC IDENTITY SET TO FTPD/USER, no RAKF0004/FTPD004W, '
-        'no APF SETUP FAILED')
+    # FTPD 1.3.4 names the identity RAKF gave the started task as
+    # '<user>/<group>' (ftpd docs, step 9); the base image maps FTPD to
+    # group STARTED, so the user must be FTPD.
+    ident = next((l for l in started.splitlines()
+                  if 'FTPD004I STC RUNS AS ' in l), None)
+    if ident is None or 'FTPD004I STC RUNS AS FTPD/' not in ident:
+        fail(herc, f'FTPD did not run as FTPD (FTPD004I: {ident})')
+    log(f'  {ident.strip()}; no RAKF0004 other than the probe, '
+        'no FTPD004W, no APF SETUP FAILED')
     try:
         with ftplib.FTP() as ftp:
             ftp.connect('127.0.0.1', FTP_PORT, timeout=30)
