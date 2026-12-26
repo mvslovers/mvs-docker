@@ -747,7 +747,7 @@ ADDRESS TSO
 found = ''
 DO i = 1 TO in.0
   l = LEFT(in.i, 80)
-  out.i = l
+  out.i = in.i      /* unchanged records keep their length */
   IF LEFT(l, 1) = '*' THEN ITERATE
   u = STRIP(LEFT(l, 8))
   IF ((u = 'IBMUSER') | (u = 'MVSCE01')) & (SUBSTR(l, 9, 1) = '1') THEN DO
