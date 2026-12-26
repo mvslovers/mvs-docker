@@ -473,8 +473,25 @@ mvsce/mvsce-target down "$MVSCE_TARGET_NAME" --host mvsdev
 | `up [NAME] [--dist mvsce\|tk5] [--port N ...] [--wait SEC] [--pull always\|missing]` | start, wait for the authenticated `/zosmf/info` (default 120 s), print the target; on failure print the log tail and remove the instance |
 | `status NAME` | print the target of a running instance |
 | `down NAME` | stop it and check that it is gone |
-| `list` | instances on that host, with distribution, address, ports, age and owner |
+| `list` | instances on that host, with distribution, address, ports, age, starter, task and owner |
 | `reap [--older-than MIN]` | remove instances older than MIN minutes (default 240) |
+
+`OWNER` is the Unix user that ran the script. To tell instances apart, `up`
+records two more labels when the caller sets `MVSCE_TARGET_STARTER` (who
+started the instance) and `MVSCE_TARGET_TASK` (the task it serves), both as
+UUIDs: `io.mvslovers.target.starter` and `io.mvslovers.target.task`. `list`
+shows them as `STARTER` and `TASK`, and shows `-` when they are not set. Only
+`up` checks the two values; the other commands ignore them. With `--host`,
+they are passed to the remote script explicitly.
+
+A local file `~/.config/mvsce-target/env` (not in this repository), if it
+exists, is sourced before the script reads its variables. It is the place to
+map the variables of a calling tool onto these two, for example:
+
+```sh
+MVSCE_TARGET_STARTER=${MVSCE_TARGET_STARTER:-${CALLER_AGENT_ID:-}}
+MVSCE_TARGET_TASK=${MVSCE_TARGET_TASK:-${CALLER_TASK_ID:-}}
+```
 
 The output is `export` lines by default, `.env` lines with `--env`, JSON
 with `--json`:
