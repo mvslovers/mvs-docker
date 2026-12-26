@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Install RAKF 2.0.0, refresh UFSD, HTTPD, mvsMF and FTPD on MVS/CE 3.x.
+"""Refresh UFSD, HTTPD, mvsMF and FTPD on MVS/CE 4.1.2 and check its RAKF.
 
-MVS/CE 3.0.0 ships an older RAKF under the same FMID (TRKF200) and banner
-(RAKF V2R0M0) as RAKF 2.0.0 (TK5 Update 6), so only the content tells them
-apart. It also installs UFSD, HTTPD, mvsMF and FTPD through MVP, but does
-not start them. The MVP install provides everything this image needs apart
-from the load modules themselves:
+MVS/CE 4.1.2 installs UFSD, HTTPD, mvsMF and FTPD through MVP (not
+started), including the STC procedures, the parmlib members and the UFS
+disks. The load libraries of those products are replaced with the pinned
+releases. RAKF is not replaced: the base image carries its own level, which
+this script does not install. Its content is checked instead.
 
-  MVSLOVER.UFSD.LOADLIB        UFSD load library (STEPLIB of the UFSD procs)
+The MVP install provides everything this image needs apart from the load
+modules themselves:
+
+  UFSD.AUFSDLOD                UFSD load library (STEPLIB of the UFSD procs)
   HTTPD.LINKLIB                HTTPD load library, mvsMF lives in it too
-  MVSLOVER.FTPD.LOADLIB        FTPD load library
+  FTPD.AFTPDLOD                FTPD load library
   SYS2.PROCLIB(UFSD,UFSDCLNP)  STC procedures
   SYS2.PROCLIB(HTTPD)          STC procedure, incl. HASPCKPT/HASPACE1
   SYS2.PARMLIB(FTPDPRM0)       FTPD configuration, port 2121
@@ -17,48 +20,34 @@ from the load modules themselves:
   UFSD.ROOT, HTTPD.WEBROOT,
   UFSD.SCRATCH, *.UFSHOME      the UFS disks
 
-The build runs in two Hercules sessions, because RAKF 2.0.0 replaces
-ICHSFR00 and ICHRIN00 in SYS1.LPALIB and only an IPL with CLPA loads them.
+The build runs in one Hercules session, the IPL of the base image.
 
-Session 1 (the IPL of the base image):
-
-  1. Removes the old TRKF200 from the SMP inventory (UCLIN DEL on CDS and
-     ACDS), RECEIVEs the TK5 package's XMIT (TK5INST.zip of RAKF v2.0.0),
-     APPLYs and ACCEPTs FUNCTION TRKF200. The package lacks the macro
-     IEZCTGPL, which TK5 has on the system and MVS/CE does not; it is
-     added to RAKF.MACLIB first, or the RACIND assembly fails.
-  2. Checks the installed modules by content, not by return code:
+  1. Checks the RAKF of the base image by content, not by return code:
      ICHSFR00 in SYS1.LPALIB holds 'UNDEFINED CLASS' / 'RAKF0012', and
      ICHSEC00 in SYS1.LINKLIB (the class descriptor table) the entry
-     JESSPOOL with length byte 8.
-  3. Puts CLPA into SYS1.PARMLIB(IEASYS00) and shuts MVS down with SHUTFAST.
-
-Session 2 (the CLPA IPL):
-
-  4. Checks the storage of the running MVS: the new ICHSFR00 in the PLPA
-     and the new class descriptor table, found through the CVT. Then takes
-     CLPA out of IEASYS00 again: the PLPA the CLPA IPL built stays on the
-     page data set, so the image's IPLs are quick starts as before.
-  5. RECEIVEs the release XMITs from /tmp and IEBCOPYs their members, with
+     JESSPOOL with length byte 8. Then checks the storage of the running
+     MVS against the same content, found through the CVT.
+  2. RECEIVEs the release XMITs from /tmp and IEBCOPYs their members, with
      replace, into the existing load libraries.
-  6. Writes SYS2.PARMLIB(HTTPPRM0) in the form mvsMF documents, and
+  3. Writes SYS2.PARMLIB(HTTPPRM0) in the form mvsMF documents, and
      SYS2.PROCLIB(FTPD) with the spool DDs FTPD's JES interface needs.
-  7. Adds S UFSD / S HTTPD / S FTPD to SYS1.PARMLIB(COMMND00), and raises
+  4. Adds S UFSD / S HTTPD / S FTPD to SYS1.PARMLIB(COMMND00), and raises
      domain 1's minimum MPL in SYS1.PARMLIB(IEAIPS00) from 1 to 10.
-  8. Sets up RAKF for the two servers that switch identity at startup:
+  5. Sets up RAKF for the two servers that switch identity at startup:
      the users FTPD and HTTPD, as ftpd's docs/FTPD_RAKF_SETUP.md and
      httpd's docs/installation.md describe, the FTPAUTH facility, which
      only ADMIN may use, and the MVSMF.CONSOLE facility (RDEFINE, READ for
      IBMUSER only; HTTPPRM0 refuses routes whose profile is missing).
-     RAKF 2.0.0 takes the group of a started task from
+     RAKF takes the group of a started task from
      its USERS entry, and FACILITY SVC244 needs READ for that group, so both
      users are in STARTED (operations authority N), which gets READ on
      FACILITY SVC244 and nothing else; STCGROUP would hold ALTER on all data
      sets. In group USER HTTPD stops with HTTPD012E and FTPD runs without
      APF authorization.
-     It also gives IBMUSER and MVSCE01 the SPECIAL flag in USERS, which
-     RAKF 2.0.0 requires for ADDUSER, PERMIT and the like.
-  9. Starts all three and checks what is actually running: the UFSD000I,
+     The base image already gives IBMUSER and MVSCE01 the SPECIAL flag in
+     USERS, which RAKF requires for ALTUSER, PERMIT and the like; the build
+     checks it and does not write USERS.
+  6. Starts all three and checks what is actually running: the UFSD000I,
      HTTPD000I and FTPD000I banners against UFSD_VERSION / HTTPD_VERSION /
      FTPD_VERSION, no RAKF0004 / HTTPD004W / FTPD004W for either server,
      no HTTPD012E and no APF SETUP FAILED, FTPD004I,
@@ -90,7 +79,6 @@ import sys
 import time
 import urllib.error
 import urllib.request
-import zipfile
 
 EBCDIC_PORT = 3506
 ASCII_PORT = 3505
@@ -100,6 +88,7 @@ HERCULES_TIMEOUT = 300  # seconds to wait for MVS IPL
 JOB_TIMEOUT = 180       # seconds to wait for a single job
 START_TIMEOUT = 120     # seconds to wait for an STC banner
 SHUTDOWN_TIMEOUT = 300  # seconds for SHUTFAST to quit Hercules
+RAKF_LEVEL = 'V2R1M0'  # RAKF 2.1.0, as ICHSEC00 names it
 
 USER = 'IBMUSER'
 PASSWORD = 'SYS1'
@@ -109,29 +98,10 @@ PRINTER = '/MVSCE/printers/prt00e.txt'    # JES2 PRINTER1, class A
 
 # (xmit file, job name, target load library)
 MODULES = [
-    ('/tmp/ufsd.xmit',  'UFSDRCV',  'MVSLOVER.UFSD.LOADLIB'),
+    ('/tmp/ufsd.xmit',  'UFSDRCV',  'UFSD.AUFSDLOD'),
     ('/tmp/httpd.xmit', 'HTTPDRCV', 'HTTPD.LINKLIB'),
     ('/tmp/mvsmf.xmit', 'MVSMFRCV', 'HTTPD.LINKLIB'),
-    ('/tmp/ftpd.xmit',  'FTPDRCV',  'MVSLOVER.FTPD.LOADLIB'),
-]
-
-RAKF_ZIP = '/tmp/rakf/TK5INST.zip'
-RAKF_XMIT = 'trkf200.xmi'                  # the member of RAKF_ZIP
-RAKF_IEZCTGPL = '/tmp/rakf/IEZCTGPL.hlasm'
-RAKF_FMID = 'TRKF200'                      # the old RAKF has it too
-
-# The members of USERMOD.TRKF200, one DD each in RECEIVE, APPLY and ACCEPT.
-RAKF_MEMBERS = [
-    '$$$$$DOC', '$$$$INFO', '$$COPYRT', '$$NOTICE', '$DOC$ZIP',
-    'INITTBLS', 'INITPWUP', 'INITSHAD', 'LPABACK', 'LPAREST',
-    'JRACIND', 'RAKFRMV', 'RAKF2MVS', 'SPECIAL', 'VSAMLRAC',
-    'VSAMSRAC', 'VTOCLRAC', 'VTOCSRAC', 'ZAPMVS38', 'ICHRIN00',
-    'ICHSEC00', 'ICHSFR00', 'RACIND', 'RAKFHASH', 'RAKFPWH',
-    'RAKFPSAV', 'CJYRCVT', 'CJYRUIDS', 'CJYRPROF', 'CJYRPWUP',
-    'ADDUSER', 'ALTUSER', 'DELUSER', 'LISTUSER', 'CONNECT', 'ADDSD',
-    'PERMIT', 'RDELETE', 'LISTP', 'IGC0013A', 'IGC0013C', 'IGC00130',
-    'YREGS', 'CJYUCBLK', 'CJYRCVTD', 'CJYPCBLK', 'IEZCTGFL', 'RAKF',
-    'RAKFPWUP', 'RAKFPROF', 'RAKFUSER', 'RAKFINIT',
+    ('/tmp/ftpd.xmit',  'FTPDRCV',  'FTPD.AFTPDLOD'),
 ]
 
 # The z/OSMF routes as mvsMF documents them (docs/installation.md, "Register
@@ -161,7 +131,7 @@ FTPD_PROC = """\
 //* FTPD - written by mvsce (mvslovers/mvs-docker)
 //*
 //FTPD     EXEC PGM=FTPD,REGION=8M,TIME=1440
-//STEPLIB  DD  DISP=SHR,DSN=MVSLOVER.FTPD.LOADLIB
+//STEPLIB  DD  DISP=SHR,DSN=FTPD.AFTPDLOD
 //SYSUDUMP DD  SYSOUT=*
 //STDOUT   DD  SYSOUT=*
 //STDERR   DD  SYSOUT=*
@@ -369,6 +339,99 @@ def check_hercules(herc, expected):
             fail(herc, f'Hercules was built without {feature}')
 
 
+def list_catalog(herc):
+    """The catalog entries of the qualifiers the products install into.
+
+    The base image's own library names are not known to this script; the
+    install of UFSD failed on a library that 4.1.2 does not have. The listing
+    goes into the build log, so the names are read from the image itself.
+    """
+    log('Listing the catalog entries of the product qualifiers...')
+    levels = ('UFSD', 'FTPD', 'HTTPD', 'MVSMF', 'SYS2')
+    steps = ''.join(f' LISTCAT LEVEL({lvl}) NONVSAM\n' for lvl in levels)
+    jcl = f"""{jobcard('CATLIST', 'CATALOG LIST')}
+//LIST     EXEC PGM=IDCAMS
+//SYSPRINT DD SYSOUT=*
+//SYSIN    DD *
+{steps}/*
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    # IDCAMS ends RC 4 or 8 when a level has no entries; the listing is the
+    # point here, so every such CC is accepted.
+    run_job(herc, 'CATLIST', lambda: submit_ascii(jcl),
+            [('LIST', ('00000', '00004', '00008'))])
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if text.count('IDC0001I') >= len(levels):
+            break
+        time.sleep(2)
+    names = []
+    for line in text.splitlines():
+        if re.search(r'\b(NONVSAM|ALIAS|CLUSTER|PAGESPACE)\b', line) or 'IDC' in line:
+            names.append(line.rstrip())
+    log(f'  {len(names)} catalog lines from {len(levels)} levels:')
+    for line in names[:200]:
+        log(f'  | {line}')
+
+
+def dump_procs(herc):
+    """The DSN= and STEPLIB lines of the product procedures of the base image.
+
+    The running UFSD is the one of the base's own procedure, and the install
+    of a release into a library the procedure does not read changes nothing,
+    so the library each procedure reads is printed into the build log.
+    """
+    log('Listing the STEPLIB of the product procedures...')
+    rexx = """
+/* REXX - the DSN and STEPLIB lines of the product procedures */
+ADDRESS TSO
+DO m = 1 TO 4
+  mem = WORD('UFSD UFSDCLNP FTPD HTTPD', m)
+  "ALLOC F(PRC) DA('SYS2.PROCLIB(" || mem || ")') SHR REUSE"
+  IF RC <> 0 THEN DO
+    SAY 'PROCDUMP' mem 'NOT ALLOCATED'
+    ITERATE
+  END
+  "EXECIO * DISKR PRC (STEM P. FINIS"
+  "FREE F(PRC)"
+  DO i = 1 TO P.0
+    t = P.i
+    IF POS('DSN=', t) > 0 | POS('STEPLIB', t) > 0 THEN SAY 'PROCDUMP' mem i t
+  END
+END
+SAY 'PROCDUMP END'
+EXIT 0
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, 'PROCDMP', lambda: submit_ascii(brexx_job('PROCDMP', 'PROCLIB DUMP', rexx,
+                                                            'RAKFADM')),
+            ['REXX'])
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'PROCDUMP END' in text:
+            break
+        time.sleep(2)
+    lines = [l.rstrip() for l in text.splitlines() if 'PROCDUMP' in l]
+    for line in lines[:80]:
+        log(f'  | {line}')
+    if 'PROCDUMP END' not in text:
+        fail(herc, 'PROCDMP: the procedures were not listed')
+
+
 def install_modules(herc, xmit, name, target):
     """RECEIVE an XMIT into a temporary library, copy it over target."""
     with open(xmit, 'rb') as f:
@@ -404,44 +467,6 @@ def install_modules(herc, xmit, name, target):
 """
     run_job(herc, name, lambda: submit_ebcdic(cards(head) + data + cards(tail)),
             ['RECV', 'COPY'])
-
-
-def rakf_sources(herc):
-    """The XMIT (card images) out of TK5INST.zip, and the IEZCTGPL source."""
-    try:
-        with zipfile.ZipFile(RAKF_ZIP) as z:
-            if z.namelist() != [RAKF_XMIT]:
-                fail(herc, f'{RAKF_ZIP}: expected only {RAKF_XMIT}, '
-                           f'found {z.namelist()}')
-            xmit = z.read(RAKF_XMIT)
-        with open(RAKF_IEZCTGPL) as f:
-            macro = f.read()
-    except (OSError, zipfile.BadZipFile) as e:
-        fail(herc, f'RAKF sources: {e}')
-    if len(xmit) == 0 or len(xmit) % 80:
-        fail(herc, f'{RAKF_XMIT}: {len(xmit)} bytes is not a card-image XMIT')
-    lines = macro.splitlines()
-    if not lines or max(map(len, lines)) > 80 or not macro.isascii() \
-            or any(l.startswith(('@@', './')) for l in lines):
-        fail(herc, f'{RAKF_IEZCTGPL}: not usable as 80-column input')
-    return xmit, macro
-
-
-def smp_job(herc, name, title, step, control, dds='', ok='00000',
-            timeout=JOB_TIMEOUT):
-    """One SMP4 run (SMPAPP, SMPREC): the only step, named HMASMP by IEFACTRT."""
-    jcl = f"""{jobcard(name, title, region='8192K')}
-//{step:<8} EXEC {'SMPREC' if step == 'RECEIVE' else 'SMPAPP'}
-{dds}//SMPCNTL  DD *
-{control}
-/*
-"""
-    run_job(herc, name, lambda: submit_ascii(jcl), [('HMASMP', (ok,))],
-            timeout=timeout)
-
-
-def member_dds(dsn):
-    return ''.join(f'//{m:<8} DD DSN={dsn}({m}),DISP=SHR\n' for m in RAKF_MEMBERS)
 
 
 def read_load_modules(herc, name, modules):
@@ -499,8 +524,8 @@ def read_load_modules(herc, name, modules):
 
 
 def rakf_content(herc, name):
-    """What the installed ICHSFR00 and ICHSEC00 contain (the old RAKF has the
-    same FMID and banner, and an SMP return code says nothing about it).
+    """What the installed ICHSFR00 and ICHSEC00 contain. The SMP return code
+    says nothing about it, so the members are read.
 
     ICHSFR00 (SYS1.LPALIB) holds the message text 'RAKF0012 UNDEFINED CLASS'
     that 2.0.0 issues for a class missing from the class descriptor table.
@@ -514,114 +539,11 @@ def rakf_content(herc, name):
         'ICHSFR00 has UNDEFINED CLASS': ebc('UNDEFINED CLASS') in sfr,
         'ICHSFR00 has RAKF0012': ebc('RAKF0012') in sfr,
         'ICHSEC00 has CDT entry X\'08\' JESSPOOL': b'\x08' + ebc('JESSPOOL') in sec,
+        # ICHSEC00 carries the level of the RAKF it is: 'RAKF V2R1M0 from
+        # https://github.com/mvslovers/RAKF', read from the base image in CI
+        # run 51965111681. Any other level fails the build.
+        f'ICHSEC00 is RAKF {RAKF_LEVEL}': ebc(f'RAKF {RAKF_LEVEL} from') in sec,
     }, len(sfr), len(sec)
-
-
-def install_rakf(herc):
-    """FUNCTION TRKF200 of RAKF 2.0.0 by SMP4, over the older RAKF of the same FMID.
-
-    TK5's own deck does the same on TK5. The steps, each its own job (an
-    SMP step of a cataloged procedure is named after the procedure's step,
-    so a job with two of them could not be told apart in the log):
-
-      RAKFPREP  RAKF.* libraries; IEZCTGPL into RAKF.MACLIB
-      RAKFUCL1  UCLIN CDS  DEL SYSMOD(TRKF200)
-      RAKFUCL2  UCLIN ACDS DEL SYSMOD(TRKF200)
-      RAKFXMIT  the XMIT into USERMOD.TRKF200
-      RAKFRCV   RECEIVE, APPLY (RC 04: its linkedits end RC 08), ACCEPT
-
-    The old TRKF200 has to go from the inventory first, or RECEIVE refuses
-    the function. The UCLIN DEL does not need the member ids of the old
-    function, which is why it works with an unknown old level; it ends RC 08
-    (and the next UCLIN is skipped without RESETRC.) if TRKF200 is not there,
-    i.e. if the base image is not what this expects.
-
-    INITTBLS and INITSHAD, which replace the tables and the shadow file with
-    the release's, are not run: the image keeps the users and profiles of
-    MVS/CE. IEZCTGPL (CTGPL of the catalog parameter list) is not in the TK5
-    package, because TK5 has it in SYS1.MACLIB; MVS/CE does not, and without
-    it the RACIND assembly ends RC 12 (IFO188). Upstream's own MVS/CE deck
-    carries it as a ++MAC.
-    """
-    log('Installing RAKF 2.0.0 (FUNCTION TRKF200)...')
-    xmit, macro = rakf_sources(herc)
-
-    def alloc(dd, dsn, space, blksize=27920):
-        return f"""//{dd:<8} DD  DISP=(,CATLG),DSN={dsn},
-//            UNIT=SYSALLDA,VOL=SER=PUB001,SPACE=({space}),
-//            DCB=(RECFM=FB,LRECL=80,BLKSIZE={blksize})
-"""
-    libs = [('MAC', 'RAKF.MACLIB', 'TRK,(5,,5)'),
-            ('SRC', 'RAKF.SRCLIB', 'CYL,(4,,20)'),
-            ('SAMP', 'RAKF.SAMPLIB', 'CYL,(4,,20)'),
-            ('AMAC', 'RAKF.AMACLIB', 'TRK,(5,,5)'),
-            ('APARM', 'RAKF.APARMLIB', 'TRK,(5,,2)'),
-            ('APROC', 'RAKF.APROCLIB', 'TRK,(3,,2)'),
-            ('ASRC', 'RAKF.ASRCLIB', 'CYL,(4,,20)'),
-            ('ASAMP', 'RAKF.ASAMPLIB', 'CYL,(4,,20)')]
-    jcl = f"""{jobcard('RAKFPREP', 'RAKF PREPARE')}
-//ALLOC    EXEC PGM=IEFBR14
-{''.join(alloc(dd, dsn, sp, 80 if dd == 'APARM' else 27920) for dd, dsn, sp in libs)}//MACRO    EXEC PGM=IEBUPDTE,PARM=NEW
-//SYSPRINT DD SYSOUT=*
-//SYSUT2   DD DISP=OLD,DSN=RAKF.MACLIB
-//SYSIN    DD DATA,DLM=@@
-./ ADD NAME=IEZCTGPL
-{macro.rstrip()}
-@@
-"""
-    run_job(herc, 'RAKFPREP', lambda: submit_ascii(jcl), ['ALLOC', 'MACRO'])
-
-    for name, db in (('RAKFUCL1', 'CDS'), ('RAKFUCL2', 'ACDS')):
-        smp_job(herc, name, f'UCLIN {db} TRKF200', 'UCLIN',
-                f' UCLIN {db} .\n DEL SYSMOD({RAKF_FMID}) .\n ENDUCL .')
-
-    dlm = pick_delimiter(xmit)
-    head = f"""{jobcard('RAKFXMIT', 'RECV TRKF200')}
-//RECV     EXEC PGM=RECV370,REGION=6144K
-//STEPLIB  DD DSN=SYSC.LINKLIB,DISP=SHR
-//RECVLOG  DD SYSOUT=*
-//SYSPRINT DD SYSOUT=*
-//SYSIN    DD DUMMY
-//SYSUT1   DD DSN=&&SYSUT1,UNIT=SYSALLDA,VOL=SER=PUB001,
-//            SPACE=(TRK,(250,250)),DISP=(NEW,DELETE,DELETE)
-//SYSUT2   DD DSN=USERMOD.TRKF200,UNIT=SYSALLDA,VOL=SER=PUB001,
-//            SPACE=(TRK,(200,50,50)),DISP=(NEW,CATLG,DELETE)
-//XMITIN   DD DATA,DLM={dlm}
-"""
-    run_job(herc, 'RAKFXMIT',
-            lambda: submit_ebcdic(cards(head) + xmit + cards(f'{dlm}\n')),
-            ['RECV'], timeout=600)
-
-    members = member_dds('USERMOD.TRKF200')
-    smp_job(herc, 'RAKFRCV', 'RECEIVE TRKF200', 'RECEIVE',
-            f' RESETRC.\n RECEIVE SELECT({RAKF_FMID}) .',
-            dds=members + '//SMPPTFIN DD DSN=USERMOD.TRKF200(@CVRLET),DISP=SHR\n',
-            timeout=600)
-    smp_job(herc, 'RAKFAPP', 'APPLY TRKF200', 'APPLYR',
-            f' APPLY S({RAKF_FMID}) DIS(WRITE) .', ok='00004', timeout=900,
-            dds="""//SYSLIB   DD  DISP=SHR,DSN=SYS1.SMPMTS,DCB=BLKSIZE=32720
-//         DD  DISP=SHR,DSN=SYS1.SMPSTS
-//         DD  DISP=SHR,DSN=SYS1.MACLIB
-//         DD  DISP=SHR,DSN=SYS1.AMODGEN
-//         DD  DISP=SHR,DSN=RAKF.MACLIB
-//MACLIB   DD  DISP=SHR,DSN=RAKF.MACLIB
-//SAMPLIB  DD  DISP=SHR,DSN=RAKF.SAMPLIB
-//SRCLIB   DD  DISP=SHR,DSN=RAKF.SRCLIB
-""" + members)
-    smp_job(herc, 'RAKFACC', 'ACCEPT TRKF200', 'ACCEPTR',
-            f' ACCEPT S({RAKF_FMID}) DIS(WRITE) .', timeout=900,
-            dds="""//SYSLIB   DD  DISP=SHR,DSN=SYS1.MACLIB
-//         DD  DISP=SHR,DSN=SYS1.AMODGEN
-//         DD  DISP=SHR,DSN=RAKF.MACLIB
-//AMACLIB  DD  DISP=SHR,DSN=RAKF.AMACLIB
-//APARMLIB DD  DISP=SHR,DSN=RAKF.APARMLIB
-//APROCLIB DD  DISP=SHR,DSN=RAKF.APROCLIB
-//ASAMPLIB DD  DISP=SHR,DSN=RAKF.ASAMPLIB
-//MACLIB   DD  DISP=SHR,DSN=RAKF.MACLIB
-//SAMPLIB  DD  DISP=SHR,DSN=RAKF.SAMPLIB
-//SRCLIB   DD  DISP=SHR,DSN=RAKF.SRCLIB
-//ASRCLIB  DD  DISP=SHR,DSN=RAKF.ASRCLIB
-""" + members)
 
 
 def check_rakf_content(herc, name):
@@ -629,13 +551,13 @@ def check_rakf_content(herc, name):
     for what, found in facts.items():
         log(f'  {what}: {"yes" if found else "NO"}')
     if not all(facts.values()):
-        fail(herc, 'RAKF 2.0.0 is not what is installed (content check)')
+        fail(herc, 'the RAKF of the base image has not the content the checks expect')
     return sfr_len, sec_len
 
 
 def check_running_rakf(herc, name, sfr_len, sec_len):
-    """What the running MVS has in storage: RAKF 2.0.0 is only in effect once
-    an IPL with CLPA has loaded the new ICHSFR00 into the PLPA.
+    """What the running MVS has in storage: the RAKF of the base image, after
+    an IPL of the image itself.
 
     CVT+X'F8' (CVTSAF) points to the SAFV, whose word at +12 is the address
     of ICHSFR00 (the LOAD in ICHSEC00); CVT+X'3E0' (CVTRAC) points to the
@@ -689,46 +611,7 @@ say r
     for what, found in facts.items():
         log(f'  {what}: {found.lower()}')
     if set(facts.values()) != {'YES'}:
-        fail(herc, 'the running MVS does not have RAKF 2.0.0 in storage')
-
-
-def set_clpa(herc, on):
-    """CLPA in SYS1.PARMLIB(IEASYS00), after its BLDLF line, or out again."""
-    log(f'{"Adding" if on else "Removing"} CLPA in SYS1.PARMLIB(IEASYS00)...')
-    rexx = f"""
-/* REXX - CLPA line in IEASYS00 (columns 73-80 are the sequence number) */
-ADDRESS TSO
-new = LEFT('CLPA,', 20)
-new = new || LEFT('CLPA FOR RAKF 2.0.0 (IMAGE BUILD)', 52)
-new = new || '00000025'
-"ALLOC F(SYS) DA('SYS1.PARMLIB(IEASYS00)') SHR REUSE"
-"EXECIO * DISKR SYS (STEM LINE. FINIS"
-o = 0; clpa = 0; bldlf = 0
-DO i = 1 TO line.0
-  IF LEFT(line.i, 5) = 'CLPA,' THEN DO
-    clpa = clpa + 1
-    IF {0 if on else 1} THEN ITERATE
-  END
-  o = o + 1; out.o = line.i
-  IF LEFT(line.i, 6) = 'BLDLF=' THEN DO
-    bldlf = bldlf + 1
-    IF {1 if on else 0} THEN DO
-      o = o + 1; out.o = new
-    END
-  END
-END
-IF bldlf <> 1 THEN EXIT 8
-IF {1 if on else 0} & clpa <> 0 THEN EXIT 8
-IF {0 if on else 1} & clpa <> 1 THEN EXIT 8
-out.0 = o
-"EXECIO" out.0 "DISKW SYS (STEM OUT. FINIS"
-"FREE F(SYS)"
-EXIT 0
-"""
-    name = 'CLPAON' if on else 'CLPAOFF'
-    run_job(herc, name,
-            lambda: submit_ascii(brexx_job(name, 'IEASYS00 CLPA', rexx)),
-            ['REXX'])
+        fail(herc, 'the running MVS does not have the RAKF of the base image in storage')
 
 
 def write_httpprm0(herc):
@@ -827,6 +710,121 @@ EXIT 0
             ['REXX'])
 
 
+def dump_inventory(herc):
+    """Read-only inventory of what the base image carries: the facility and
+    STARTED lines of PROFILES, the USERS records, and the COMMND00 and
+    IEASYS00 statements. Printed into the build log for the difference list;
+    it changes nothing and checks nothing.
+    """
+    log('Listing the RAKF profiles, users and PARMLIB of the base image...')
+    rexx = """
+/* REXX - read-only inventory for the difference list */
+ADDRESS TSO
+"ALLOC F(PRF) DA('SYS1.SECURE.CNTL(PROFILES)') SHR REUSE"
+"EXECIO * DISKR PRF (STEM P. FINIS"
+"FREE F(PRF)"
+DO i = 1 TO P.0
+  t = P.i
+  IF POS('FACILITY', t) > 0 | POS('STARTED', t) > 0 THEN SAY 'INV PRF' i t
+END
+"ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
+"EXECIO * DISKR USR (STEM U. FINIS"
+"FREE F(USR)"
+DO i = 1 TO U.0
+  t = U.i
+  /* basic (1) and connect (2) records only; the first 30 bytes, up to the
+     SPECIAL flag; other records are not printed */
+  IF SUBSTR(t, 9, 1) = '1' | SUBSTR(t, 9, 1) = '2' THEN DO
+    t2 = LEFT(t, 30)
+    SAY 'INV USR' i t2
+  END
+END
+"ALLOC F(PRM) DA('SYS1.PARMLIB(COMMND00)') SHR REUSE"
+"EXECIO * DISKR PRM (STEM C. FINIS"
+"FREE F(PRM)"
+DO i = 1 TO C.0
+  t = C.i
+  SAY 'INV CMD' i t
+END
+"ALLOC F(PRM) DA('SYS1.PARMLIB(IEASYS00)') SHR REUSE"
+"EXECIO * DISKR PRM (STEM E. FINIS"
+"FREE F(PRM)"
+DO i = 1 TO E.0
+  t = E.i
+  SAY 'INV IEA' i t
+END
+SAY 'INV END'
+EXIT 0
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, 'INVDMP', lambda: submit_ascii(brexx_job('INVDMP', 'BASE INVENTORY', rexx,
+                                                           'RAKFADM')),
+            ['REXX'])
+    text = ''
+    start = time.time()
+    while time.time() - start < 90:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'INV END' in text:
+            break
+        time.sleep(2)
+    if 'INV END' not in text:
+        fail(herc, 'INVDMP: the base inventory was not listed')
+    log(f'  {len(text.splitlines())} printer lines read for the inventory')
+    for line in text.splitlines():
+        if 'INV ' in line:
+            log(f'  | {line.strip()}')
+
+
+def dump_users(herc, name):
+    """The records of SYS1.SECURE.CNTL(USERS) as the RAKF reload reads them:
+    the first records, and every record of the two users the build edits.
+    Printed into the build log, so the format of the image's table is read
+    from the image itself (RAKFUIDS2 rejected the table of the first run).
+    """
+    rexx = """
+/* REXX - the USERS table as it is */
+ADDRESS TSO
+"ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
+"EXECIO * DISKR USR (STEM IN. FINIS"
+n = in.0
+SAY 'USERSDUMP RECORDS' n
+DO i = 1 TO n
+  l = in.i
+  IF i <= 4 THEN SAY 'USERSDUMP' i LENGTH(l) l
+  IF POS('IBMUSER', l) > 0 THEN SAY 'USERSDUMP' i LENGTH(l) l
+  IF POS('MVSCE01', l) > 0 THEN SAY 'USERSDUMP' i LENGTH(l) l
+END
+"FREE F(USR)"
+EXIT 0
+"""
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, name, lambda: submit_ascii(brexx_job(name, 'USERS DUMP', rexx, 'RAKFADM')),
+            ['REXX'])
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'USERSDUMP RECORDS' in text:
+            break
+        time.sleep(2)
+    lines = [l.rstrip() for l in text.splitlines() if 'USERSDUMP' in l]
+    log(f'  {name}: {len(lines)} lines')
+    for line in lines[:60]:
+        log(f'  | {line}')
+    if 'USERSDUMP RECORDS' not in text:
+        fail(herc, f'{name}: the USERS table was not dumped')
+
+
 def setup_rakf(herc):
     """RAKF users for FTPD and HTTPD, FTPAUTH, and the mvsMF console profile.
 
@@ -836,7 +834,7 @@ def setup_rakf(herc):
     docs/FTPD_RAKF_SETUP.md and httpd's docs/installation.md (section 8).
 
     The group of the users is STARTED, not USER and not STCGROUP. Since
-    RAKF 2.0.0 the USERS entry of a started task decides its group (before,
+    RAKF the USERS entry of a started task decides its group (before,
     the entry only had to exist), and FACILITY SVC244 is granted to ADMIN
     and STCGROUP only in the image: in group USER HTTPD ends with HTTPD012E
     (no APF authorization) and FTPD runs on with APF SETUP FAILED RC=4.
@@ -845,20 +843,21 @@ def setup_rakf(herc):
     PROFILES edit below. The operations authority stays N, so neither can
     log in as an operator.
 
-    Users are added with ADDUSER (the password goes to
-    SYS1.SECURE.SHADOW), profiles are edited in SYS1.SECURE.CNTL(PROFILES).
+    The users FTPD and HTTPD come with the base image, in group STARTED.
+    Their password is set with ALTUSER (it goes to SYS1.SECURE.SHADOW);
+    profiles are edited in SYS1.SECURE.CNTL(PROFILES).
     Both need the RAKFADM group; IBMUSER's default group ADMIN has no
-    access to SYS1.SECURE.*. RAKF 2.0.0 also wants the SPECIAL authority
-    (column 30 of USERS) for ADDUSER and the other administration commands;
-    MVS/CE's USERS has IBMUSER and MVSCE01 with the operations flag only,
-    so all the lines of exactly those two users (one per group) get the
-    SPECIAL flag first (the job ends RC 8 unless both users are found; no
-    other user is touched), and S RAKFUSER follows, since the job's authority is the one in the loaded table.
+    access to SYS1.SECURE.*. RAKF also wants the SPECIAL authority
+    (column 30 of the basic record, column 9 = 1) for ADDUSER and the other
+    administration commands. The table of the 4.1.2 base already gives
+    IBMUSER and MVSCE01 that flag: the build checks it and leaves USERS as
+    it is. Writing the table back was tried and the reload rejected it
+    (RAKFUIDS2), so USERS is not written here.
 
     Both sign on with PASSCHK=NO and never use the password, so it is
     random and not kept. FTPAUTH is granted to ADMIN only, so the FTPD
     user itself cannot log in over FTP. One step per user, so each
-    ADDUSER has a condition code of its own.
+    ALTUSER has a condition code of its own.
     """
     log('Setting up RAKF (users FTPD and HTTPD, facility FTPAUTH)...')
     alphabet = string.ascii_uppercase + string.digits
@@ -866,29 +865,34 @@ def setup_rakf(herc):
               + ''.join(secrets.choice(alphabet) for _ in range(7))
            for u in ('FTPD', 'HTTPD')}
     rexx = """
-/* REXX - SPECIAL (col 30) for IBMUSER and MVSCE01 only */
+/* REXX - SPECIAL (col 30) of the basic records of IBMUSER and MVSCE01,
+   and the group STARTED of the basic records of FTPD and HTTPD */
 ADDRESS TSO
 "ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
 "EXECIO * DISKR USR (STEM IN. FINIS"
+"FREE F(USR)"
 found = ''
+started = ''
 DO i = 1 TO in.0
   l = LEFT(in.i, 80)
-  out.i = l
   IF LEFT(l, 1) = '*' THEN ITERATE
+  IF SUBSTR(l, 9, 1) <> '1' THEN ITERATE
   u = STRIP(LEFT(l, 8))
-  IF u = 'IBMUSER' | u = 'MVSCE01' THEN DO
-    out.i = LEFT(l, 28) || ' Y' || SUBSTR(l, 31)
-    found = found u
+  IF (u = 'IBMUSER') | (u = 'MVSCE01') THEN DO
+    IF SUBSTR(l, 30, 1) = 'Y' THEN found = found u
+    ELSE SAY 'NO SPECIAL FLAG FOR' u
+  END
+  IF (u = 'FTPD') | (u = 'HTTPD') THEN DO
+    IF SUBSTR(l, 10, 7) = 'STARTED' THEN started = started u
+    ELSE SAY 'NOT IN GROUP STARTED:' u
   END
 END
 IF POS('IBMUSER', found) = 0 | POS('MVSCE01', found) = 0 THEN EXIT 8
-out.0 = in.0
-"EXECIO" out.0 "DISKW USR (STEM OUT. FINIS"
-"FREE F(USR)"
+IF POS('FTPD', started) = 0 | POS('HTTPD', started) = 0 THEN EXIT 8
 EXIT 0
 """
-    run_job(herc, 'USRSPEC',
-            lambda: submit_ascii(brexx_job('USRSPEC', 'USERS SPECIAL', rexx,
+    run_job(herc, 'USRCHK',
+            lambda: submit_ascii(brexx_job('USRCHK', 'USERS SPECIAL CHECK', rexx,
                                            'RAKFADM')),
             ['REXX'])
     since = len(read_log())
@@ -896,76 +900,77 @@ EXIT 0
     if not wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since):
         fail(herc, 'RAKF reload: RAKFUIDS4  USER TABLE UPDATED not seen')
 
-    steps = ''.join(f"""//ADD{u:<5} EXEC PGM=IKJEFT01,REGION=4096K
+    steps = ''.join(f"""//ALT{u:<5} EXEC PGM=IKJEFT01,REGION=4096K
 //SYSPRINT DD  SYSOUT=*
 //SYSTERM  DD  SYSOUT=*
 //SYSIN    DD  DUMMY
 //SYSTSPRT DD  SYSOUT=*
 //SYSTSIN  DD  *
- ADDUSER {u} PASSWORD({pw}) DFLTGRP(STARTED) NOOPERATIONS
+ ALTUSER {u} PASSWORD({pw})
 /*
 """ for u, pw in pws.items())
-    jcl = f"""{jobcard('ADDUSERS', 'ADDUSER FTPD HTTPD', 'RAKFADM')}
+    jcl = f"""{jobcard('ALTUSERS', 'ALTUSER FTPD HTTPD', 'RAKFADM')}
 {steps}"""
-    run_job(herc, 'ADDUSERS', lambda: submit_ascii(jcl),
-            [f'ADD{u}' for u in pws])
+    run_job(herc, 'ALTUSERS', lambda: submit_ascii(jcl),
+            [f'ALT{u}' for u in pws])
 
-    # Ascending order on columns 1-60 with the universal (blank group)
-    # line first, or RAKF rejects the whole table.
+    # The facility profiles the servers and mvsMF need are in the table of
+    # the base image already (FTPAUTH, SVC244, MVSMF.CONSOLE). The job checks
+    # them and writes nothing: the first build that ran the profile steps
+    # found FTPAUTH defined already. The REXX always ends RC 0; the check is
+    # below, so the lines it prints are in the log either way.
     rexx = """
-/* REXX - insert FTPAUTH and SVC244/STARTED into PROFILES, in order */
+/* REXX - the facility profiles the servers and mvsMF need */
 ADDRESS TSO
 "ALLOC F(PRF) DA('SYS1.SECURE.CNTL(PROFILES)') SHR REUSE"
 "EXECIO * DISKR PRF (STEM IN. FINIS"
-new.1 = LEFT('FACILITYFTPAUTH', 60) || 'NONE'
-new.2 = LEFT(LEFT('FACILITYFTPAUTH', 52) || 'ADMIN', 60) || 'READ'
-new.3 = LEFT(LEFT('FACILITYSVC244', 52) || 'STARTED', 60) || 'READ'
-new.0 = 3
-o = 0; k = 1
-DO i = 1 TO in.0
-  IF POS('FACILITYFTPAUTH ', in.i) = 1 THEN EXIT 8
-  DO WHILE k <= new.0 & LEFT(in.i, 60) >> LEFT(new.k, 60)
-    o = o + 1; out.o = new.k; k = k + 1
-  END
-  o = o + 1; out.o = in.i
-END
-DO WHILE k <= new.0
-  o = o + 1; out.o = new.k; k = k + 1
-END
-out.0 = o
-"EXECIO" out.0 "DISKW PRF (STEM OUT. FINIS"
 "FREE F(PRF)"
+ftpauth = 0
+svc244 = 0
+console = 0
+DO i = 1 TO in.0
+  l = LEFT(in.i, 80)
+  IF POS('FACILITYFTPAUTH', l) = 1 THEN DO
+    ftpauth = 1
+    SAY 'PRFDUMP' i LENGTH(in.i) l
+  END
+  IF POS('FACILITYSVC244', l) = 1 THEN DO
+    svc244 = 1
+    SAY 'PRFDUMP' i LENGTH(in.i) l
+  END
+  IF POS('FACILITYMVSMF.CONSOLE', l) = 1 THEN DO
+    console = 1
+    SAY 'PRFDUMP' i LENGTH(in.i) l
+  END
+END
+SAY 'PRFDUMP RECORDS' in.0 'FTPAUTH' ftpauth 'SVC244' svc244 'CONSOLE' console
 EXIT 0
 """
-    run_job(herc, 'FTPAUTH',
-            lambda: submit_ascii(brexx_job('FTPAUTH', 'FTPAUTH', rexx,
+    try:
+        offset = os.path.getsize(PRINTER)
+    except FileNotFoundError:
+        offset = 0
+    run_job(herc, 'PRFCHK',
+            lambda: submit_ascii(brexx_job('PRFCHK', 'FACILITY PROFILES CHECK', rexx,
                                            'RAKFADM')),
             ['REXX'])
-
-    jcl = f"""{jobcard('RDEFCON', 'MVSMF CONSOLE PROFILE', 'RAKFADM')}
-//RDEF     EXEC PGM=IKJEFT01,REGION=4096K
-//SYSPRINT DD  SYSOUT=*
-//SYSTERM  DD  SYSOUT=*
-//SYSTSPRT DD  SYSOUT=*
-//SYSTSIN  DD  *
-RDEFINE MVSMF.CONSOLE CLASS(FACILITY) UACC(NONE)
-/*
-//PERM     EXEC PGM=IKJEFT01,REGION=4096K
-//SYSPRINT DD  SYSOUT=*
-//SYSTERM  DD  SYSOUT=*
-//SYSTSPRT DD  SYSOUT=*
-//SYSTSIN  DD  *
-PERMIT MVSMF.CONSOLE CLASS(FACILITY) ID(IBMUSER) ACCESS(READ)
-/*
-"""
-    run_job(herc, 'RDEFCON', lambda: submit_ascii(jcl), ['RDEF', 'PERM'])
-
-    since = len(read_log())
-    console(herc, 'RAKFLOAD', 'S RAKFUSER', 'S RAKFPROF')
-    for msg in ('RAKFUIDS4  USER TABLE UPDATED', 'RAKFPROF7  RAKF PROFILES UPDATED'):
-        if not wait_for_string(msg, START_TIMEOUT, since):
-            fail(herc, f'RAKF reload: {msg} not seen')
-        log(f'  {msg}')
+    text = ''
+    start = time.time()
+    while time.time() - start < 60:     # JES2 prints a job after it has ended
+        with open(PRINTER, 'r', errors='replace') as f:
+            f.seek(offset)
+            text = f.read()
+        if 'PRFDUMP RECORDS' in text:
+            break
+        time.sleep(2)
+    for line in text.splitlines():
+        if 'PRFDUMP' in line:
+            log(f'  | {line.rstrip()}')
+    m = re.search(r'PRFDUMP RECORDS \d+ FTPAUTH (\d) SVC244 (\d) CONSOLE (\d)', text)
+    if not m or m.groups() != ('1', '1', '1'):
+        fail(herc, 'the base image lacks a facility profile the servers need '
+                   '(FTPAUTH, SVC244, MVSMF.CONSOLE)')
+    log('  facility profiles FTPAUTH, SVC244 and MVSMF.CONSOLE are in the base image')
     return pws['FTPD']
 
 
@@ -1019,13 +1024,24 @@ def check_ftpd(herc, expected, since, ftpd_pw):
         fail(herc, f'FTPD not ready ({want} not seen)')
     log(f'  {want}')
     started = read_log()[since:]
-    for bad in ('RAKF0004', 'FTPD004W', 'APF SETUP FAILED'):
+    # FTPD 1.3.3+ logs in the probe user ?FTPDPRB at every start; RAKF must
+    # refuse it, and that refusal is the expected RAKF0004 (ftpd docs,
+    # installation.md step 9). Any other RAKF0004 is still a failure.
+    for line in started.splitlines():
+        if 'RAKF0004' in line and 'USER:?FTPDPRB' not in line:
+            fail(herc, f'FTPD start reports RAKF0004: {line.strip()}')
+    for bad in ('FTPD004W', 'FTPD004E', 'APF SETUP FAILED'):
         if bad in started:
             fail(herc, f'FTPD start reports {bad}')
-    if 'FTPD004I STC IDENTITY SET TO FTPD/USER' not in started:
-        fail(herc, 'FTPD did not switch to FTPD/USER (no FTPD004I)')
-    log('  FTPD004I STC IDENTITY SET TO FTPD/USER, no RAKF0004/FTPD004W, '
-        'no APF SETUP FAILED')
+    # FTPD 1.3.4 names the identity RAKF gave the started task as
+    # '<user>/<group>' (ftpd docs, step 9); the base image maps FTPD to
+    # group STARTED, so the user must be FTPD.
+    ident = next((l for l in started.splitlines()
+                  if 'FTPD004I STC RUNS AS ' in l), None)
+    if ident is None or 'FTPD004I STC RUNS AS FTPD/' not in ident:
+        fail(herc, f'FTPD did not run as FTPD (FTPD004I: {ident})')
+    log(f'  {ident.strip()}; no RAKF0004 other than the probe, '
+        'no FTPD004W, no APF SETUP FAILED')
     try:
         with ftplib.FTP() as ftp:
             ftp.connect('127.0.0.1', FTP_PORT, timeout=30)
@@ -1223,22 +1239,16 @@ def main():
             sys.exit(1)
     patch_shutdown_rc()
 
-    # Session 1: RAKF 2.0.0, and CLPA for the next IPL.
+    # The base image carries its own RAKF (not installed here). Its content
+    # is read from the system and checked against the facts the checks
+    # have always required, and the running MVS must hold the same.
     herc = start_hercules(1)
-    log('RAKF before the install (information only):')
-    for what, found in rakf_content(herc, 'RAKFOLD')[0].items():
-        log(f'  {what}: {"yes" if found else "no"}')
-    install_rakf(herc)
-    sfr_len, sec_len = check_rakf_content(herc, 'RAKFCHK')
-    set_clpa(herc, True)
-    purge_spool(herc)
-    shutdown_mvs(herc, [])
-
-    # Session 2: the CLPA IPL loads the new ICHSFR00 and ICHRIN00 into the
-    # PLPA; everything else on top of it.
-    herc = start_hercules(2)
+    sfr_len, sec_len = check_rakf_content(herc, 'RAKFBASE')
     check_running_rakf(herc, 'RAKFRUN', sfr_len, sec_len)
-    set_clpa(herc, False)
+
+    list_catalog(herc)
+    dump_procs(herc)
+    dump_inventory(herc)
 
     # UFSD and HTTPD are installed but not started, so the libraries are
     # free for DISP=OLD.
@@ -1265,11 +1275,11 @@ def main():
     purge_spool(herc)
     shutdown_mvs(herc, ['FTPD', 'HTTPD', 'UFSD'])
 
-    # the printed job output (and the ADDUSER card) stays out of the image
+    # the printed job output (and the ALTUSER card) stays out of the image
     for name in os.listdir(os.path.dirname(PRINTER)):
         open(os.path.join(os.path.dirname(PRINTER), name), 'w').close()
 
-    log('Done: RAKF 2.0.0, UFSD, HTTPD, mvsMF and FTPD installed and set to autostart.')
+    log('Done: UFSD, HTTPD, mvsMF and FTPD installed and set to autostart; RAKF from the base image.')
 
 
 if __name__ == '__main__':
