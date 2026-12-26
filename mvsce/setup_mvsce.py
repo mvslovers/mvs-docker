@@ -947,7 +947,13 @@ def check_ftpd(herc, expected, since, ftpd_pw):
         fail(herc, f'FTPD not ready ({want} not seen)')
     log(f'  {want}')
     started = read_log()[since:]
-    for bad in ('RAKF0004', 'FTPD004W', 'APF SETUP FAILED'):
+    # FTPD 1.3.3+ logs in the probe user ?FTPDPRB at every start; RAKF must
+    # refuse it, and that refusal is the expected RAKF0004 (ftpd docs,
+    # installation.md step 9). Any other RAKF0004 is still a failure.
+    for line in started.splitlines():
+        if 'RAKF0004' in line and 'USER:?FTPDPRB' not in line:
+            fail(herc, f'FTPD start reports RAKF0004: {line.strip()}')
+    for bad in ('FTPD004W', 'FTPD004E', 'APF SETUP FAILED'):
         if bad in started:
             fail(herc, f'FTPD start reports {bad}')
     if 'FTPD004I STC IDENTITY SET TO FTPD/USER' not in started:
