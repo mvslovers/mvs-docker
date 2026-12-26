@@ -759,6 +759,11 @@ out.0 = in.0
 EXIT 0
 """
     dump_users(herc, 'USRBEF')
+    # The base image's own table, before any edit: does the reload work?
+    since = len(read_log())
+    console(herc, 'RAKFBASE', 'S RAKFUSER')
+    base_ok = wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since)
+    log(f'  RAKF reload of the base table: {"UPDATED" if base_ok else "NOT UPDATED"}')
     run_job(herc, 'USRSPEC',
             lambda: submit_ascii(brexx_job('USRSPEC', 'USERS SPECIAL', rexx,
                                            'RAKFADM')),
