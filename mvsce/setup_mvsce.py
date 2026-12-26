@@ -88,6 +88,7 @@ HERCULES_TIMEOUT = 300  # seconds to wait for MVS IPL
 JOB_TIMEOUT = 180       # seconds to wait for a single job
 START_TIMEOUT = 120     # seconds to wait for an STC banner
 SHUTDOWN_TIMEOUT = 300  # seconds for SHUTFAST to quit Hercules
+RAKF_LEVEL = 'V2R1M0'  # RAKF 2.1.0, as ICHSEC00 names it
 
 USER = 'IBMUSER'
 PASSWORD = 'SYS1'
@@ -533,22 +534,14 @@ def rakf_content(herc, name):
     sfr, sec = read_load_modules(herc, name, [('SYS1.LPALIB', 'ICHSFR00'),
                                               ('SYS1.LINKLIB', 'ICHSEC00')])
     ebc = lambda t: t.encode('cp037')
-    # Measurement of the RAKF level: every text window around 'RAKF' that
-    # holds a digit, printed so the level string can be pinned.
-    for label, blob in (('ICHSFR00', sfr), ('ICHSEC00', sec)):
-        seen = []
-        for m in re.finditer(re.escape(ebc('RAKF')), blob):
-            win = blob[max(0, m.start() - 40):m.end() + 60].decode('cp037', 'replace')
-            win = re.sub(r'[^\x20-\x7e]', '.', win)
-            if re.search(r'[0-9]', win) and win not in seen:
-                seen.append(win)
-        log(f'  RAKF text windows in {label}: {len(seen)}')
-        for win in seen[:12]:
-            log(f'    {label} | {win}')
     return {
         'ICHSFR00 has UNDEFINED CLASS': ebc('UNDEFINED CLASS') in sfr,
         'ICHSFR00 has RAKF0012': ebc('RAKF0012') in sfr,
         'ICHSEC00 has CDT entry X\'08\' JESSPOOL': b'\x08' + ebc('JESSPOOL') in sec,
+        # ICHSEC00 carries the level of the RAKF it is: 'RAKF V2R1M0 from
+        # https://github.com/mvslovers/RAKF', read from the base image in CI
+        # run 51965111681. Any other level fails the build.
+        f'ICHSEC00 is RAKF {RAKF_LEVEL}': ebc(f'RAKF {RAKF_LEVEL} from') in sec,
     }, len(sfr), len(sec)
 
 
