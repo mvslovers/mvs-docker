@@ -402,7 +402,8 @@ DO m = 1 TO 4
   "EXECIO * DISKR PRC (STEM P. FINIS"
   "FREE F(PRC)"
   DO i = 1 TO P.0
-    IF POS('DSN=', P.i) > 0 | POS('STEPLIB', P.i) > 0 THEN SAY 'PROCDUMP' mem i LEFT(P.i, 72)
+    t = P.i
+    IF POS('DSN=', t) > 0 | POS('STEPLIB', t) > 0 THEN SAY 'PROCDUMP' mem i t
   END
 END
 SAY 'PROCDUMP END'
@@ -730,8 +731,10 @@ END
 "EXECIO * DISKR USR (STEM U. FINIS"
 "FREE F(USR)"
 DO i = 1 TO U.0
-  t = LEFT(U.i, 30)   /* up to the SPECIAL flag; never the rest */
-  SAY 'INV USR' i t
+  t = U.i
+  /* basic (1) and connect (2) records only; the first 30 bytes, up to the
+     SPECIAL flag; other records are not printed */
+  IF SUBSTR(t, 9, 1) = '1' | SUBSTR(t, 9, 1) = '2' THEN SAY 'INV USR' i LEFT(t, 30)
 END
 "ALLOC F(PRM) DA('SYS1.PARMLIB(COMMND00)') SHR REUSE"
 "EXECIO * DISKR PRM (STEM C. FINIS"
@@ -768,6 +771,7 @@ EXIT 0
         time.sleep(2)
     if 'INV END' not in text:
         fail(herc, 'INVDMP: the base inventory was not listed')
+    log(f'  {len(text.splitlines())} printer lines read for the inventory')
     for line in text.splitlines():
         if 'INV ' in line:
             log(f'  | {line.strip()}')
