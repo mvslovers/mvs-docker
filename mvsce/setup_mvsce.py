@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
-"""Refresh UFSD, HTTPD, mvsMF and FTPD on MVS/CE 4.1.2 and check its RAKF.
+"""Check UFSD, HTTPD, mvsMF and FTPD on MVS/CE 4.1.2, and the RAKF it carries.
 
-MVS/CE 4.1.2 installs UFSD, HTTPD, mvsMF and FTPD through MVP (not
+MVS/CE 4.1.2 installs UFSD, HTTPD, mvsMF and FTPD through SMP (not
 started), including the STC procedures, the parmlib members and the UFS
-disks. The load libraries of those products are replaced with the pinned
-releases. RAKF is not replaced: the base image carries its own level, which
-this script does not install. Its content is checked instead.
+disks. This script installs nothing into them. It reads the libraries,
+the procedures and the RAKF of the base image, starts the servers and
+checks what runs against the levels the build is pinned to. Any difference
+fails the build.
 
-The MVP install provides everything this image needs apart from the load
-modules themselves:
-
-  UFSD.AUFSDLOD                UFSD load library (STEPLIB of the UFSD procs)
-  HTTPD.LINKLIB                HTTPD load library, mvsMF lives in it too
-  FTPD.AFTPDLOD                FTPD load library
-  SYS2.PROCLIB(UFSD,UFSDCLNP)  STC procedures
-  SYS2.PROCLIB(HTTPD)          STC procedure, incl. HASPCKPT/HASPACE1
-  SYS2.PARMLIB(FTPDPRM0)       FTPD configuration, port 2121
-  SYS2.PARMLIB(UFSDPRM0)       mounts /, /www, /tmp and the user homes
-  UFSD.ROOT, HTTPD.WEBROOT,
+  UFSD.LINKLIB, HTTPD.LINKLIB  load libraries (mvsMF lives in HTTPD.LINKLIB)
+  FTPD.LINKLIB                 load library of the FTPD proc
+  UFSD.ROOT, HTTPD.WEBROOT.UFS,
   UFSD.SCRATCH, *.UFSHOME      the UFS disks
 
 The build runs in one Hercules session, the IPL of the base image.
@@ -27,13 +20,10 @@ The build runs in one Hercules session, the IPL of the base image.
      ICHSEC00 in SYS1.LINKLIB (the class descriptor table) the entry
      JESSPOOL with length byte 8. Then checks the storage of the running
      MVS against the same content, found through the CVT.
-  2. RECEIVEs the release XMITs from /tmp and IEBCOPYs their members, with
-     replace, into the existing load libraries.
-  3. Writes SYS2.PARMLIB(HTTPPRM0) in the form mvsMF documents, and
-     SYS2.PROCLIB(FTPD) with the spool DDs FTPD's JES interface needs.
-  4. Adds S UFSD / S HTTPD / S FTPD to SYS1.PARMLIB(COMMND00), and raises
+  2. Writes SYS2.PARMLIB(HTTPPRM0) in the form mvsMF documents.
+  3. Adds S UFSD / S HTTPD / S FTPD to SYS1.PARMLIB(COMMND00), and raises
      domain 1's minimum MPL in SYS1.PARMLIB(IEAIPS00) from 1 to 10.
-  5. Sets up RAKF for the two servers that switch identity at startup:
+  4. Sets up RAKF for the two servers that switch identity at startup:
      the users FTPD and HTTPD, as ftpd's docs/FTPD_RAKF_SETUP.md and
      httpd's docs/installation.md describe, the FTPAUTH facility, which
      only ADMIN may use, and the MVSMF.CONSOLE facility (RDEFINE, READ for
@@ -47,7 +37,7 @@ The build runs in one Hercules session, the IPL of the base image.
      The base image already gives IBMUSER and MVSCE01 the SPECIAL flag in
      USERS, which RAKF requires for ALTUSER, PERMIT and the like; the build
      checks it and does not write USERS.
-  6. Starts all three and checks what is actually running: the UFSD000I,
+  5. Starts all three and checks what is actually running: the UFSD000I,
      HTTPD000I and FTPD000I banners against UFSD_VERSION / HTTPD_VERSION /
      FTPD_VERSION, no RAKF0004 / HTTPD004W / FTPD004W for either server,
      no HTTPD012E and no APF SETUP FAILED, FTPD004I,
@@ -57,7 +47,7 @@ The build runs in one Hercules session, the IPL of the base image.
      /zosmf/restconsoles/v1/log (401 without a login, 200 for IBMUSER).
      A build that installed nothing therefore fails instead of publishing
      the previous level.
- 10. Adds P FTPD / P HTTPD / P UFSD to MVS/CE's SCRIPTS/SHUTDOWN.RC, purges
+  6. Adds P FTPD / P HTTPD / P UFSD to MVS/CE's SCRIPTS/SHUTDOWN.RC, purges
      the spool and shuts MVS down with MVS/CE's own SHUTFAST, the servers
      still running, so the build fails if the shutdown does not stop them.
 
@@ -96,14 +86,6 @@ PASSWORD = 'SYS1'
 LOGFILE = '/tmp/hercules-build.log'    # set per Hercules session
 PRINTER = '/MVSCE/printers/prt00e.txt'    # JES2 PRINTER1, class A
 
-# (xmit file, job name, target load library)
-MODULES = [
-    ('/tmp/ufsd.xmit',  'UFSDRCV',  'UFSD.AUFSDLOD'),
-    ('/tmp/httpd.xmit', 'HTTPDRCV', 'HTTPD.LINKLIB'),
-    ('/tmp/mvsmf.xmit', 'MVSMFRCV', 'HTTPD.LINKLIB'),
-    ('/tmp/ftpd.xmit',  'FTPDRCV',  'FTPD.AFTPDLOD'),
-]
-
 # The z/OSMF routes as mvsMF documents them (docs/installation.md, "Register
 # the routes"). First match wins, so the specific routes precede /zosmf/*.
 # The two endpoints that resolve the caller themselves are public, everything
@@ -119,25 +101,6 @@ MOD=MVSMF /zosmf/info                    AUTH=NONE
 MOD=MVSMF /zosmf/services/authenticate   AUTH=NONE
 MOD=MVSMF /zosmf/restconsoles/*          AUTH=TOKEN RES=FACILITY:MVSMF.CONSOLE
 MOD=MVSMF /zosmf/*                       AUTH=TOKEN
-"""
-
-# MVP's procedure without its comment block, plus the HASPACE1 DD that
-# FTPD's JES interface needs to read the spool (without it: IEC130I
-# HASPACE1 DD STATEMENT MISSING). Both spool DDs as in SYS2.PROCLIB(HTTPD).
-FTPD_PROC = """\
-//FTPD     PROC M=FTPDPRM0,
-//            D='SYS2.PARMLIB'
-//*
-//* FTPD - written by mvsce (mvslovers/mvs-docker)
-//*
-//FTPD     EXEC PGM=FTPD,REGION=8M,TIME=1440
-//STEPLIB  DD  DISP=SHR,DSN=FTPD.AFTPDLOD
-//SYSUDUMP DD  SYSOUT=*
-//STDOUT   DD  SYSOUT=*
-//STDERR   DD  SYSOUT=*
-//FTPDPRM  DD  DSN=&D(&M),DISP=SHR,FREE=CLOSE
-//HASPCKPT DD  DISP=SHR,DSN=SYS1.HASPCKPT,UNIT=3350,VOL=SER=MVS000
-//HASPACE1 DD  DISP=SHR,DSN=SYS1.HASPACE,UNIT=3350,VOL=SER=SPOOL1
 """
 
 JOBCARD = """//{name:<8} JOB (TSO),'{title}',CLASS=A,MSGCLASS=A,
@@ -247,31 +210,10 @@ def fail(herc, msg):
     sys.exit(1)
 
 
-def cards(text):
-    """JCL text as 80-byte EBCDIC card images."""
-    return b''.join('{:80}'.format(l).encode('cp500')
-                    for l in text.strip('\n').splitlines())
-
-
-def pick_delimiter(data):
-    """A DLM= value that does not start any 80-byte card of the payload."""
-    heads = {data[i:i + 2] for i in range(0, len(data), 80)}
-    for dlm in ('$$', '##', '@@', '%%', '++'):
-        if dlm.encode('cp500') not in heads:
-            return dlm
-    raise RuntimeError('no usable in-stream delimiter for the XMIT')
-
-
 def submit_ascii(jcl):
     """Submit JCL via the ASCII card reader."""
     with socket.create_connection(('127.0.0.1', ASCII_PORT)) as sock:
         sock.sendall(jcl.encode())
-
-
-def submit_ebcdic(data):
-    """Submit card images via the EBCDIC card reader (binary safe)."""
-    with socket.create_connection(('127.0.0.1', EBCDIC_PORT)) as sock:
-        sock.sendall(data)
 
 
 def run_job(herc, name, submit, steps, timeout=JOB_TIMEOUT):
@@ -432,43 +374,6 @@ EXIT 0
         fail(herc, 'PROCDMP: the procedures were not listed')
 
 
-def install_modules(herc, xmit, name, target):
-    """RECEIVE an XMIT into a temporary library, copy it over target."""
-    with open(xmit, 'rb') as f:
-        data = f.read()
-    if len(data) == 0 or len(data) % 80:
-        fail(herc, f'{xmit}: {len(data)} bytes is not a card-image XMIT')
-    dlm = pick_delimiter(data)
-    log(f'Installing {os.path.basename(xmit)} ({len(data)} bytes) '
-        f'into {target}...')
-
-    head = f"""{jobcard(name, 'RECV ' + name[:-3])}
-//RECV     EXEC PGM=RECV370,REGION=6144K
-//STEPLIB  DD DSN=SYSC.LINKLIB,DISP=SHR
-//RECVLOG  DD SYSOUT=*
-//SYSPRINT DD SYSOUT=*
-//SYSIN    DD DUMMY
-//SYSUT1   DD DSN=&&SYSUT1,UNIT=SYSALLDA,VOL=SER=PUB001,
-//            SPACE=(TRK,(250,250)),DISP=(NEW,DELETE,DELETE)
-//SYSUT2   DD DSN=&&LOAD,UNIT=SYSALLDA,VOL=SER=PUB001,
-//            SPACE=(TRK,(100,50,20)),DISP=(NEW,PASS,DELETE)
-//XMITIN   DD DATA,DLM={dlm}
-"""
-    tail = f"""{dlm}
-//COPY     EXEC PGM=IEBCOPY,COND=(0,NE)
-//SYSPRINT DD SYSOUT=*
-//IN       DD DSN=&&LOAD,DISP=(OLD,DELETE)
-//OUT      DD DSN={target},DISP=OLD
-//SYSUT3   DD UNIT=SYSALLDA,SPACE=(80,(60,45))
-//SYSUT4   DD UNIT=SYSALLDA,SPACE=(256,(15,1)),DCB=KEYLEN=8
-//SYSIN    DD *
-  COPY OUTDD=OUT,INDD=((IN,R))
-/*
-"""
-    run_job(herc, name, lambda: submit_ebcdic(cards(head) + data + cards(tail)),
-            ['RECV', 'COPY'])
-
-
 def read_load_modules(herc, name, modules):
     """AMBLIST text of load modules, as bytes: [(dsn, member)] -> [bytes].
 
@@ -626,20 +531,6 @@ def write_httpprm0(herc):
 //SYSIN    DD DUMMY
 """
     run_job(herc, 'HTTPPRM', lambda: submit_ascii(jcl), ['WRITE'])
-
-
-def write_ftpd_proc(herc):
-    log('Writing SYS2.PROCLIB(FTPD)...')
-    jcl = f"""{jobcard('FTPDPROC', 'FTPD PROC')}
-//WRITE    EXEC PGM=IEBGENER
-//SYSUT1   DD DATA,DLM=@@
-{FTPD_PROC.strip()}
-@@
-//SYSUT2   DD DISP=SHR,DSN=SYS2.PROCLIB(FTPD)
-//SYSPRINT DD SYSOUT=*
-//SYSIN    DD DUMMY
-"""
-    run_job(herc, 'FTPDPROC', lambda: submit_ascii(jcl), ['WRITE'])
 
 
 def add_autostart(herc):
@@ -1233,10 +1124,6 @@ def main():
     global START_TIME
     START_TIME = time.time()
 
-    for xmit, _, _ in MODULES:
-        if not os.path.exists(xmit):
-            log(f'ERROR: {xmit} not found')
-            sys.exit(1)
     patch_shutdown_rc()
 
     # The base image carries its own RAKF (not installed here). Its content
@@ -1250,13 +1137,7 @@ def main():
     dump_procs(herc)
     dump_inventory(herc)
 
-    # UFSD and HTTPD are installed but not started, so the libraries are
-    # free for DISP=OLD.
-    for xmit, name, target in MODULES:
-        install_modules(herc, xmit, name, target)
-
     write_httpprm0(herc)
-    write_ftpd_proc(herc)
     add_autostart(herc)
     raise_dmn1_mpl(herc)
     ftpd_pw = setup_rakf(herc)
@@ -1279,7 +1160,7 @@ def main():
     for name in os.listdir(os.path.dirname(PRINTER)):
         open(os.path.join(os.path.dirname(PRINTER), name), 'w').close()
 
-    log('Done: UFSD, HTTPD, mvsMF and FTPD installed and set to autostart; RAKF from the base image.')
+    log('Done: UFSD, HTTPD, mvsMF and FTPD checked and set to autostart; RAKF from the base image.')
 
 
 if __name__ == '__main__':

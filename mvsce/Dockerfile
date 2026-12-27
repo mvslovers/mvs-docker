@@ -1,18 +1,17 @@
 # mvsce: MVS/CE with current UFSD, HTTPD, mvsMF and FTPD releases.
 #
-# MVS/CE installs UFSD, HTTPD, mvsMF and FTPD through MVP (not started),
-# including the STC procedures, the parmlib members and the UFS disks. The
-# MVP packages of 3.0.0 date from July 2026, before the libc370 spool walk
-# fixes (libc370 #28, #126) that mvsMF needs for jobs with many SYSOUT data
-# sets (mvslovers/mvsmf#374). This image replaces the contents of the load
-# libraries with the pinned releases below and turns on autostart. The MVP
-# packages and the RAKF level of the 4.1.2 base are checked against the
-# running system, not assumed; setup_mvsce.py reads them.
+# MVS/CE 4.1.2 installs UFSD, HTTPD, mvsMF and FTPD through SMP (not
+# started), including the STC procedures, the parmlib members and the UFS
+# disks. This image installs nothing into them and turns on autostart. The
+# load libraries, the procedures and the RAKF of the base are checked against
+# the running system, the server banners against the versions below, and the
+# build fails on any difference.
 #
 # RAKF is not installed here. The base carries its own level; this image
 # does not replace it.
 #
-# Bump a version by changing its ARG; nothing else refers to it.
+# Bump a version by changing its ARG; the build checks the running server
+# against it, and the labels carry it.
 #
 # Hercules is replaced as well. The MVS/CE base carries the Hercules of
 # mainframed767/hercules, which predates the console fixes
@@ -103,11 +102,6 @@ RUN banner=$(hercules --version 2>&1 | grep -m 1 HHC01413I) \
              /home/hercules/herctest/herc4x/lib/hercules/*.so \
          | grep 'not found'
 
-ADD https://github.com/mvslovers/ufsd/releases/download/v${UFSD_VERSION}/ufsd-${UFSD_VERSION}-load.xmit /tmp/ufsd.xmit
-ADD https://github.com/mvslovers/httpd/releases/download/v${HTTPD_VERSION}/httpd-${HTTPD_VERSION}-load.xmit /tmp/httpd.xmit
-ADD https://github.com/mvslovers/mvsmf/releases/download/v${MVSMF_VERSION}/mvsmf-${MVSMF_VERSION}-load.xmit /tmp/mvsmf.xmit
-ADD https://github.com/mvslovers/ftpd/releases/download/v${FTPD_VERSION}/ftpd-${FTPD_VERSION}-load.xmit /tmp/ftpd.xmit
-
 # One CPU instead of MVS/CE's two. With NUMCPU 2 the IPL stalled in 2 of
 # 24 starts in ways that both involve CP01 (stuck right after CP00 reset
 # it by SIGP; CP01 in disabled wait 064 while CP00 spins); with NUMCPU 1,
@@ -119,15 +113,14 @@ RUN sed -i 's/^NUMCPU .*/NUMCPU    1/' /MVSCE/conf/local.cnf \
 
 COPY setup_mvsce.py /tmp/setup_mvsce.py
 
-# Starts Hercules, IPLs MVS, reads and verifies the base image's RAKF, installs
-# the modules, verifies the running RAKF, server and mvsMF levels and shuts
-# down. The modified DASDs under /MVSCE/DASD/ are baked into this
+# Starts Hercules, IPLs MVS, reads and verifies the base image's RAKF,
+# configures the servers, verifies the running RAKF, server and mvsMF levels
+# and shuts down. The modified DASDs under /MVSCE/DASD/ are baked into this
 # layer; the base image's entrypoint copies them to /dasd.
 RUN cd /MVSCE && UFSD_VERSION=${UFSD_VERSION} HTTPD_VERSION=${HTTPD_VERSION} \
     MVSMF_VERSION=${MVSMF_VERSION} FTPD_VERSION=${FTPD_VERSION} \
     HERCULES_REF=${HERCULES_REF} python3 -u /tmp/setup_mvsce.py \
-    && rm -f /tmp/ufsd.xmit /tmp/httpd.xmit /tmp/mvsmf.xmit /tmp/ftpd.xmit \
-       /tmp/setup_mvsce.py
+    && rm -f /tmp/setup_mvsce.py
 
 # Wraps the base image's ./mvs.sh so that the Hercules log and the console
 # hardcopy show up in `docker logs` (see entrypoint.sh).

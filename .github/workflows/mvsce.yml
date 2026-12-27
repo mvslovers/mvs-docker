@@ -4,7 +4,8 @@ run-name: Build mvsce (${{ github.event_name == 'pull_request' && 'PR, no push' 
 # Builds mvsce natively for amd64 and arm64 (the build IPLs MVS, so
 # no emulation), starts each result and checks what runs in it, then
 # assembles a multi-arch :dev from the two digests. Pull requests build and
-# check only. Promoting :dev to :latest is promote.yml.
+# check only; a pull request also keeps its amd64 test image as an artifact
+# for three days. Promoting :dev to :latest is promote.yml.
 
 on:
   push:
@@ -131,6 +132,24 @@ jobs:
           if [ "$(docker inspect -f '{{.State.Status}}' mvs 2>/dev/null)" = running ]; then
             docker logs --tail 40 mvs 2>&1; echo "SHUTFAST did not end the container"; docker stop mvs >/dev/null; exit 1
           fi
+
+      # The amd64 test image of a pull request, for the product test runs
+      # (mvsce-target, MVSCE_TARGET_IMAGE): kept three days, never pushed.
+      - name: Save the test image
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        run: |
+          set -o pipefail
+          docker save mvsce:test | zstd -T0 -3 -o mvsce-test-amd64.tar.zst
+          ls -l mvsce-test-amd64.tar.zst
+
+      - name: Upload the test image
+        if: github.event_name == 'pull_request' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: mvsce-test-amd64
+          path: mvsce-test-amd64.tar.zst
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Record digest
         if: env.PUSH == 'true'
