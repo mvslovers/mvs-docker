@@ -39,7 +39,8 @@ The build runs in one Hercules session, the IPL of the base image.
      checks it and sets only the two passwords, with ALTUSER.
   5. Starts all three and checks what is actually running: the UFSD000I,
      HTTPD000I and FTPD000I banners against UFSD_VERSION / HTTPD_VERSION /
-     FTPD_VERSION, no RAKF0004 / HTTPD004W / FTPD004W for either server,
+     FTPD_VERSION, no RAKF0004 for either server but the probe user of
+     each (HTTPPRB, ?FTPDPRB), no HTTPD004W / FTPD004W,
      no HTTPD012E and no APF SETUP FAILED, FTPD004I,
      FTPD001I READY, an FTP login, the FTPD user refused by FTPAUTH
      (530 Not authorized for FTP access), and
@@ -671,24 +672,29 @@ EXIT 0
 
 
 def check_identity(herc, name, since, ready):
-    """No RAKF0004 for the server, no <name>004W, no HTTPD012E (for HTTPD)
-    and <name>002I present.
+    """No RAKF0004 but the probe user's, no <name>004W, no HTTPD012E (for
+    HTTPD) and <name>002I present.
+
+    HTTPD logs its reserved test user HTTPPRB at every start (HTTPD 4.5.1
+    and later); RAKF refuses it, and that refusal is the expected RAKF0004.
+    Any other RAKF0004 line fails the build, whichever user it names.
 
     Checked once <ready> has appeared, so the startup lines are all in.
     """
     if not wait_for_string(ready, START_TIMEOUT, since):
         fail(herc, f'{name} not ready ({ready} not seen)')
     started = read_log()[since:]
-    if f'USER:{name}' in started:
-        fail(herc, f'{name} start reports RAKF0004 for USER:{name}')
+    for line in started.splitlines():
+        if 'RAKF0004' in line and 'HTTPPRB' not in line:
+            fail(herc, f'{name} start reports RAKF0004: {line.strip()}')
     if f'{name}004W' in started:
         fail(herc, f'{name} start reports {name}004W')
     if f'{name}012E' in started:
         fail(herc, f'{name} start reports {name}012E (no APF authorization)')
     if f'{name}002I AUTHORIZED BY' not in started:
         fail(herc, f'no {name}002I AUTHORIZED BY line')
-    log(f'  {name}: no RAKF0004, no {name}004W, no {name}012E, '
-        f'{name}002I present')
+    log(f'  {name}: no RAKF0004 other than the probe HTTPPRB, '
+        f'no {name}004W, no {name}012E, {name}002I present')
 
 
 def console(herc, name, *commands):
