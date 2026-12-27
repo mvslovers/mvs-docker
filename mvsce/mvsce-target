@@ -81,9 +81,13 @@ profile_defaults
 die() { echo "mvsce-target: $*" >&2; exit 1; }
 
 usage() {
-    sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" 2>/dev/null \
-        || echo "usage: mvsce-target up|status|down|list|reap ..."
-    exit "${1:-0}"
+    # The help text always goes to stderr, also for --help (exit 0): a caller
+    # who runs eval "$(mvsce-target ...)" must not execute it, because its
+    # lines are commands, among them reap.
+    local rc=${1:-0}
+    { sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" 2>/dev/null \
+        || echo "usage: mvsce-target up|status|down|list|reap ..."; } >&2
+    exit "$rc"
 }
 
 # Optional local settings, outside the repository: a file that maps the
