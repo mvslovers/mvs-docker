@@ -334,10 +334,12 @@ docker build -t mvsce:fix mvsce \
 carries RAKF 2.1.0 (`V2R1M0`): `ICHSFR00` in `SYS1.LPALIB`, the class
 descriptor table `ICHSEC00` in `SYS1.LINKLIB`, and the started-task users
 `FTPD` and `HTTPD` with the facilities `FTPAUTH`, `SVC244` and
-`MVSMF.CONSOLE`. The build installs no RAKF and writes no `USERS` or
-`PROFILES` record. It sets a random password on `FTPD` and `HTTPD` with
-`ALTUSER`, which nobody keeps (both sign on without one), and checks what the
-base has (below).
+`MVSMF.CONSOLE`. The build installs no RAKF and changes no `PROFILES` record.
+It sets a random password on `FTPD` and `HTTPD` with `ALTUSER`, which nobody
+keeps (both sign on without one). `ALTUSER` writes the password hash into the
+`USERS` record; RAKF 2.1.0 has no `SYS1.SECURE.SHADOW`. The new passwords are
+active only after `S RAKFUSER`, which the build runs before its checks, and it
+checks what the base has (below).
 Earlier levels of this image installed RAKF 2.0.0 over the base's older RAKF;
 4.1.2 does not.
 
@@ -377,7 +379,9 @@ MVS. It then starts all three servers and **fails unless** the
 `IBMUSER`, no server logs `RAKF0004`, `HTTPD004W`, `FTPD004W`, `HTTPD012E` or
 `APF SETUP FAILED` (FTPD's own refused probe user is the one expected
 `RAKF0004`), HTTPD logs `HTTPD002I AUTHORIZED BY`, an FTP login as `IBMUSER`
-succeeds, and one as `FTPD` is refused with `530`. A base with other levels,
+succeeds, and one as `FTPD` is refused with `530 Not authorized for FTP access`
+(FTPAUTH; a wrong password gives `530 Login incorrect.` instead, and that is
+not accepted). A base with other levels,
 or one without the set-up above, therefore fails the build instead of being
 published as this image. The build jobs print to `printers/prt00e.txt`
 (MSGCLASS A); a failed build shows its tail, a good one empties it.
@@ -448,10 +452,10 @@ prints the same target either way:
 `MVSCE_TARGET_RUNTIME=docker|container` forces the local runtime.
 
 ```bash
-eval "$(mvsce/mvsce-target up --host mvsdev)"   # or: up (locally); --dist tk5 for TK5
+eval "$(mvsce/mvsce-target up --host HOST)"   # or: up (locally); --dist tk5 for TK5
 mbt target ping env --tso --wait 60     # TSO is up ~1.5 s after mvsMF
 mbt test --mvs --target env
-mvsce/mvsce-target down "$MVSCE_TARGET_NAME" --host mvsdev
+mvsce/mvsce-target down "$MVSCE_TARGET_NAME" --host HOST
 ```
 
 | Command | Does |
@@ -503,7 +507,7 @@ an Apple M2 Pro Mac with 16 GB and 10 cores: `up` returns after about 6 s
 512M the guest still reports about 500 MB available; four
 instances started in parallel took 7–8 s and moved the host's free memory
 from 19 % to 17 %, but each idle instance used about half a core (218 % of
-one core for four), against 8–10 % per container under Docker on mvsdev.
+one core for four), against 8–10 % per container under Docker on a Linux host.
 
 Under Docker each instance runs with `--cpu-shares 2`, the lowest weight
 (`MVSCE_TARGET_CPU_SHARES`), to lean a contended CPU towards other work
@@ -511,7 +515,7 @@ on the host. That buys less than the weight suggests: with systemd's
 cgroup v2 the containers sit in `system.slice`, while processes started
 from a login or tmux session sit in `user.slice`, and the two slices split
 a contended host half and half whatever the containers' weight. Measured
-on mvsdev (4 cores), three CPU-bound loops in a container against three
+on a 4-core Linux host, three CPU-bound loops in a container against three
 in a login session, 10 s each, two runs: at weight 1024 the container got
 1.82 and 1.83 cores and the session 1.60 and 1.56; at weight 2 the
 container got 1.39 and 1.62 and the session 1.94 and 1.80. So the low

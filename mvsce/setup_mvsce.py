@@ -8,7 +8,8 @@ the procedures and the RAKF of the base image, starts the servers and
 checks what runs against the levels the build is pinned to. Any difference
 fails the build.
 
-  UFSD.LINKLIB, HTTPD.LINKLIB  load libraries (mvsMF lives in HTTPD.LINKLIB)
+  UFSD.LINKLIB, HTTPD.LINKLIB  load libraries
+  MVSMF.LINKLIB                mvsMF's load library (in the HTTPD proc's STEPLIB)
   FTPD.LINKLIB                 load library of the FTPD proc
   UFSD.ROOT, HTTPD.WEBROOT.UFS,
   UFSD.SCRATCH, *.UFSHOME      the UFS disks
@@ -23,25 +24,25 @@ The build runs in one Hercules session, the IPL of the base image.
   2. Writes SYS2.PARMLIB(HTTPPRM0) in the form mvsMF documents.
   3. Adds S UFSD / S HTTPD / S FTPD to SYS1.PARMLIB(COMMND00), and raises
      domain 1's minimum MPL in SYS1.PARMLIB(IEAIPS00) from 1 to 10.
-  4. Sets up RAKF for the two servers that switch identity at startup:
-     the users FTPD and HTTPD, as ftpd's docs/FTPD_RAKF_SETUP.md and
-     httpd's docs/installation.md describe, the FTPAUTH facility, which
-     only ADMIN may use, and the MVSMF.CONSOLE facility (RDEFINE, READ for
-     IBMUSER only; HTTPPRM0 refuses routes whose profile is missing).
-     RAKF takes the group of a started task from
-     its USERS entry, and FACILITY SVC244 needs READ for that group, so both
-     users are in STARTED (operations authority N), which gets READ on
-     FACILITY SVC244 and nothing else; STCGROUP would hold ALTER on all data
-     sets. In group USER HTTPD stops with HTTPD012E and FTPD runs without
-     APF authorization.
+  4. Checks the RAKF of the base image for the two servers that switch
+     identity at startup: the users FTPD and HTTPD in group STARTED, the
+     facilities FTPAUTH (ADMIN and USER, READ), MVSMF.CONSOLE and SVC244
+     (SVC244 for STARTED and UFSROOT), as ftpd's docs/FTPD_RAKF_SETUP.md
+     and httpd's docs/installation.md describe. The build defines none of
+     them: the base carries them, and the job reads them.
+     RAKF takes the group of a started task from its USERS entry, and
+     FACILITY SVC244 needs READ for that group, so both users stay in
+     STARTED (operations authority N): in group USER HTTPD stops with
+     HTTPD012E, and STCGROUP would hold ALTER on DATASET *.
      The base image already gives IBMUSER and MVSCE01 the SPECIAL flag in
      USERS, which RAKF requires for ALTUSER, PERMIT and the like; the build
-     checks it and does not write USERS.
+     checks it and sets only the two passwords, with ALTUSER.
   5. Starts all three and checks what is actually running: the UFSD000I,
      HTTPD000I and FTPD000I banners against UFSD_VERSION / HTTPD_VERSION /
      FTPD_VERSION, no RAKF0004 / HTTPD004W / FTPD004W for either server,
      no HTTPD012E and no APF SETUP FAILED, FTPD004I,
-     FTPD001I READY, an FTP login, FTPAUTH refusing the FTPD user, and
+     FTPD001I READY, an FTP login, the FTPD user refused by FTPAUTH
+     (530 Not authorized for FTP access), and
      /zosmf/info zosmf_full_version against MVSMF_VERSION (a release has no
      /zosmf/test), and the console route
      /zosmf/restconsoles/v1/log (401 without a login, 200 for IBMUSER).
@@ -91,7 +92,8 @@ PRINTER = '/MVSCE/printers/prt00e.txt'    # JES2 PRINTER1, class A
 # The two endpoints that resolve the caller themselves are public, everything
 # else needs a login and answers a bare 401 (no browser dialog) without one.
 # RES_NOPROFILE=DENY refuses a RES= route whose RAKF profile is missing; the
-# profile for the console route is defined in setup_rakf before HTTPD starts.
+# profile for the console route comes with the base; setup_rakf checks it
+# before HTTPD starts.
 HTTPPRM0 = """\
 # HTTPPRM0 - written by mvsce (mvslovers/mvs-docker)
 PORT=8080
@@ -279,99 +281,6 @@ def check_hercules(herc, expected):
     for feature in ('ZLIB support', 'CCKD BZIP2 support'):
         if not re.search(r'HHC01417I With\s+' + feature, log_text):
             fail(herc, f'Hercules was built without {feature}')
-
-
-def list_catalog(herc):
-    """The catalog entries of the qualifiers the products install into.
-
-    The base image's own library names are not known to this script; the
-    install of UFSD failed on a library that 4.1.2 does not have. The listing
-    goes into the build log, so the names are read from the image itself.
-    """
-    log('Listing the catalog entries of the product qualifiers...')
-    levels = ('UFSD', 'FTPD', 'HTTPD', 'MVSMF', 'SYS2')
-    steps = ''.join(f' LISTCAT LEVEL({lvl}) NONVSAM\n' for lvl in levels)
-    jcl = f"""{jobcard('CATLIST', 'CATALOG LIST')}
-//LIST     EXEC PGM=IDCAMS
-//SYSPRINT DD SYSOUT=*
-//SYSIN    DD *
-{steps}/*
-"""
-    try:
-        offset = os.path.getsize(PRINTER)
-    except FileNotFoundError:
-        offset = 0
-    # IDCAMS ends RC 4 or 8 when a level has no entries; the listing is the
-    # point here, so every such CC is accepted.
-    run_job(herc, 'CATLIST', lambda: submit_ascii(jcl),
-            [('LIST', ('00000', '00004', '00008'))])
-    text = ''
-    start = time.time()
-    while time.time() - start < 60:     # JES2 prints a job after it has ended
-        with open(PRINTER, 'r', errors='replace') as f:
-            f.seek(offset)
-            text = f.read()
-        if text.count('IDC0001I') >= len(levels):
-            break
-        time.sleep(2)
-    names = []
-    for line in text.splitlines():
-        if re.search(r'\b(NONVSAM|ALIAS|CLUSTER|PAGESPACE)\b', line) or 'IDC' in line:
-            names.append(line.rstrip())
-    log(f'  {len(names)} catalog lines from {len(levels)} levels:')
-    for line in names[:200]:
-        log(f'  | {line}')
-
-
-def dump_procs(herc):
-    """The DSN= and STEPLIB lines of the product procedures of the base image.
-
-    The running UFSD is the one of the base's own procedure, and the install
-    of a release into a library the procedure does not read changes nothing,
-    so the library each procedure reads is printed into the build log.
-    """
-    log('Listing the STEPLIB of the product procedures...')
-    rexx = """
-/* REXX - the DSN and STEPLIB lines of the product procedures */
-ADDRESS TSO
-DO m = 1 TO 4
-  mem = WORD('UFSD UFSDCLNP FTPD HTTPD', m)
-  "ALLOC F(PRC) DA('SYS2.PROCLIB(" || mem || ")') SHR REUSE"
-  IF RC <> 0 THEN DO
-    SAY 'PROCDUMP' mem 'NOT ALLOCATED'
-    ITERATE
-  END
-  "EXECIO * DISKR PRC (STEM P. FINIS"
-  "FREE F(PRC)"
-  DO i = 1 TO P.0
-    t = P.i
-    IF POS('DSN=', t) > 0 | POS('STEPLIB', t) > 0 THEN SAY 'PROCDUMP' mem i t
-  END
-END
-SAY 'PROCDUMP END'
-EXIT 0
-"""
-    try:
-        offset = os.path.getsize(PRINTER)
-    except FileNotFoundError:
-        offset = 0
-    run_job(herc, 'PROCDMP', lambda: submit_ascii(brexx_job('PROCDMP', 'PROCLIB DUMP', rexx,
-                                                            'RAKFADM')),
-            ['REXX'])
-    text = ''
-    start = time.time()
-    while time.time() - start < 60:     # JES2 prints a job after it has ended
-        with open(PRINTER, 'r', errors='replace') as f:
-            f.seek(offset)
-            text = f.read()
-        if 'PROCDUMP END' in text:
-            break
-        time.sleep(2)
-    lines = [l.rstrip() for l in text.splitlines() if 'PROCDUMP' in l]
-    for line in lines[:80]:
-        log(f'  | {line}')
-    if 'PROCDUMP END' not in text:
-        fail(herc, 'PROCDMP: the procedures were not listed')
 
 
 def read_load_modules(herc, name, modules):
@@ -601,121 +510,6 @@ EXIT 0
             ['REXX'])
 
 
-def dump_inventory(herc):
-    """Read-only inventory of what the base image carries: the facility and
-    STARTED lines of PROFILES, the USERS records, and the COMMND00 and
-    IEASYS00 statements. Printed into the build log for the difference list;
-    it changes nothing and checks nothing.
-    """
-    log('Listing the RAKF profiles, users and PARMLIB of the base image...')
-    rexx = """
-/* REXX - read-only inventory for the difference list */
-ADDRESS TSO
-"ALLOC F(PRF) DA('SYS1.SECURE.CNTL(PROFILES)') SHR REUSE"
-"EXECIO * DISKR PRF (STEM P. FINIS"
-"FREE F(PRF)"
-DO i = 1 TO P.0
-  t = P.i
-  IF POS('FACILITY', t) > 0 | POS('STARTED', t) > 0 THEN SAY 'INV PRF' i t
-END
-"ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
-"EXECIO * DISKR USR (STEM U. FINIS"
-"FREE F(USR)"
-DO i = 1 TO U.0
-  t = U.i
-  /* basic (1) and connect (2) records only; the first 30 bytes, up to the
-     SPECIAL flag; other records are not printed */
-  IF SUBSTR(t, 9, 1) = '1' | SUBSTR(t, 9, 1) = '2' THEN DO
-    t2 = LEFT(t, 30)
-    SAY 'INV USR' i t2
-  END
-END
-"ALLOC F(PRM) DA('SYS1.PARMLIB(COMMND00)') SHR REUSE"
-"EXECIO * DISKR PRM (STEM C. FINIS"
-"FREE F(PRM)"
-DO i = 1 TO C.0
-  t = C.i
-  SAY 'INV CMD' i t
-END
-"ALLOC F(PRM) DA('SYS1.PARMLIB(IEASYS00)') SHR REUSE"
-"EXECIO * DISKR PRM (STEM E. FINIS"
-"FREE F(PRM)"
-DO i = 1 TO E.0
-  t = E.i
-  SAY 'INV IEA' i t
-END
-SAY 'INV END'
-EXIT 0
-"""
-    try:
-        offset = os.path.getsize(PRINTER)
-    except FileNotFoundError:
-        offset = 0
-    run_job(herc, 'INVDMP', lambda: submit_ascii(brexx_job('INVDMP', 'BASE INVENTORY', rexx,
-                                                           'RAKFADM')),
-            ['REXX'])
-    text = ''
-    start = time.time()
-    while time.time() - start < 90:     # JES2 prints a job after it has ended
-        with open(PRINTER, 'r', errors='replace') as f:
-            f.seek(offset)
-            text = f.read()
-        if 'INV END' in text:
-            break
-        time.sleep(2)
-    if 'INV END' not in text:
-        fail(herc, 'INVDMP: the base inventory was not listed')
-    log(f'  {len(text.splitlines())} printer lines read for the inventory')
-    for line in text.splitlines():
-        if 'INV ' in line:
-            log(f'  | {line.strip()}')
-
-
-def dump_users(herc, name):
-    """The records of SYS1.SECURE.CNTL(USERS) as the RAKF reload reads them:
-    the first records, and every record of the two users the build edits.
-    Printed into the build log, so the format of the image's table is read
-    from the image itself (RAKFUIDS2 rejected the table of the first run).
-    """
-    rexx = """
-/* REXX - the USERS table as it is */
-ADDRESS TSO
-"ALLOC F(USR) DA('SYS1.SECURE.CNTL(USERS)') SHR REUSE"
-"EXECIO * DISKR USR (STEM IN. FINIS"
-n = in.0
-SAY 'USERSDUMP RECORDS' n
-DO i = 1 TO n
-  l = in.i
-  IF i <= 4 THEN SAY 'USERSDUMP' i LENGTH(l) l
-  IF POS('IBMUSER', l) > 0 THEN SAY 'USERSDUMP' i LENGTH(l) l
-  IF POS('MVSCE01', l) > 0 THEN SAY 'USERSDUMP' i LENGTH(l) l
-END
-"FREE F(USR)"
-EXIT 0
-"""
-    try:
-        offset = os.path.getsize(PRINTER)
-    except FileNotFoundError:
-        offset = 0
-    run_job(herc, name, lambda: submit_ascii(brexx_job(name, 'USERS DUMP', rexx, 'RAKFADM')),
-            ['REXX'])
-    text = ''
-    start = time.time()
-    while time.time() - start < 60:     # JES2 prints a job after it has ended
-        with open(PRINTER, 'r', errors='replace') as f:
-            f.seek(offset)
-            text = f.read()
-        if 'USERSDUMP RECORDS' in text:
-            break
-        time.sleep(2)
-    lines = [l.rstrip() for l in text.splitlines() if 'USERSDUMP' in l]
-    log(f'  {name}: {len(lines)} lines')
-    for line in lines[:60]:
-        log(f'  | {line}')
-    if 'USERSDUMP RECORDS' not in text:
-        fail(herc, f'{name}: the USERS table was not dumped')
-
-
 def setup_rakf(herc):
     """RAKF users for FTPD and HTTPD, FTPAUTH, and the mvsMF console profile.
 
@@ -729,14 +523,15 @@ def setup_rakf(herc):
     the entry only had to exist), and FACILITY SVC244 is granted to ADMIN
     and STCGROUP only in the image: in group USER HTTPD ends with HTTPD012E
     (no APF authorization) and FTPD runs on with APF SETUP FAILED RC=4.
-    STCGROUP is no option, it holds ALTER on DATASET *. RAKF's own sample
-    puts both users in STARTED with FACILITY SVC244 READ, and so does the
-    PROFILES edit below. The operations authority stays N, so neither can
+    STCGROUP is no option, it holds ALTER on DATASET *. The base's PROFILES
+    gives FACILITY SVC244 READ to STARTED (and to UFSROOT); the build edits
+    no PROFILES. The operations authority stays N, so neither can
     log in as an operator.
 
     The users FTPD and HTTPD come with the base image, in group STARTED.
-    Their password is set with ALTUSER (it goes to SYS1.SECURE.SHADOW);
-    profiles are edited in SYS1.SECURE.CNTL(PROFILES).
+    Their password is set with ALTUSER, which writes the hash into the USERS
+    record (RAKF 2.1.0 has no SYS1.SECURE.SHADOW). The profiles are not
+    edited: the base has them, and the check reads them.
     Both need the RAKFADM group; IBMUSER's default group ADMIN has no
     access to SYS1.SECURE.*. RAKF also wants the SPECIAL authority
     (column 30 of the basic record, column 9 = 1) for ADDUSER and the other
@@ -746,9 +541,11 @@ def setup_rakf(herc):
     (RAKFUIDS2), so USERS is not written here.
 
     Both sign on with PASSCHK=NO and never use the password, so it is
-    random and not kept. FTPAUTH is granted to ADMIN only, so the FTPD
-    user itself cannot log in over FTP. One step per user, so each
-    ALTUSER has a condition code of its own.
+    random and not kept. FTPAUTH is granted to ADMIN and USER (READ), not
+    to STARTED, so the FTPD user itself cannot log in over FTP. One step per
+    user, so each ALTUSER has a condition code of its own. ALTUSER changes
+    the table on disk only; the new passwords are active after S RAKFUSER,
+    which the build runs after the ALTUSERS job.
     """
     log('Setting up RAKF (users FTPD and HTTPD, facility FTPAUTH)...')
     alphabet = string.ascii_uppercase + string.digits
@@ -804,6 +601,14 @@ EXIT 0
 {steps}"""
     run_job(herc, 'ALTUSERS', lambda: submit_ascii(jcl),
             [f'ALT{u}' for u in pws])
+    # ALTUSER changes the table on disk; the new passwords are active after
+    # S RAKFUSER (ALTUSER says so). Without the reload the login check below
+    # meets the old password and gets 530 Login incorrect, which says nothing
+    # about FTPAUTH.
+    since = len(read_log())
+    console(herc, 'RAKFUSR', 'S RAKFUSER')
+    if not wait_for_string('RAKFUIDS4  USER TABLE UPDATED', START_TIMEOUT, since):
+        fail(herc, 'RAKF reload after ALTUSER: RAKFUIDS4  USER TABLE UPDATED not seen')
 
     # The facility profiles the servers and mvsMF need are in the table of
     # the base image already (FTPAUTH, SVC244, MVSMF.CONSOLE). The job checks
@@ -948,8 +753,10 @@ def check_ftpd(herc, expected, since, ftpd_pw):
             ftp.login('FTPD', ftpd_pw)
         fail(herc, 'FTPAUTH let the FTPD user log in')
     except ftplib.error_perm as e:
-        if not str(e).startswith('530'):
-            fail(herc, f'FTP login as FTPD: unexpected {e}')
+        # 530 Login incorrect is the answer to a wrong password, given before
+        # FTPAUTH is looked at; only the FTPAUTH refusal proves the facility.
+        if 'Not authorized for FTP access' not in str(e):
+            fail(herc, f'FTP login as FTPD: expected the FTPAUTH refusal, got {e}')
         log(f'  FTP login as FTPD refused: {e}')
     except Exception as e:  # noqa: BLE001 - any failure fails the build
         fail(herc, f'FTP login as FTPD failed: {e}')
@@ -1132,10 +939,6 @@ def main():
     herc = start_hercules(1)
     sfr_len, sec_len = check_rakf_content(herc, 'RAKFBASE')
     check_running_rakf(herc, 'RAKFRUN', sfr_len, sec_len)
-
-    list_catalog(herc)
-    dump_procs(herc)
-    dump_inventory(herc)
 
     write_httpprm0(herc)
     add_autostart(herc)
