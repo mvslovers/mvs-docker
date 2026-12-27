@@ -392,6 +392,29 @@ not have: they left the class empty. The image does not change them. The FTPD
 suite's test 18 (JES spool authorization) stops on any `JESSPOOL` line in
 `PROFILES` and is skipped on this image, because its gate expects RAKF 2.0.0.
 
+**UFSD mounts its own disks only where RAKF allows it.** UFSD runs as `UFSD`
+in group `UFSROOT`. The base's `PROFILES` gives `DATASET *` `READ` to every
+group; `UPDATE` exists for `HTTPD.WEBROOT.UFS` and the three `*.UFSHOME` data
+sets, and `ALTER` is held by `ADMIN` and `STCGROUP` only. So a UFS disk under
+your own high-level qualifier, mounted read/write with
+`/F UFSD,MOUNT DSN=IBMUSER.TEST.UFS,PATH=/TEST,MODE=RW`, is refused: the
+console shows `RAKF000A UFSD,UFSD,DATASET,IBMUSER.TEST.UFS`, `IEC150I 913-38`
+and `UFSD043E CANNOT OPEN`. Other images let the same mount through. The way
+out, measured on this image with a disk of its own, is one discrete `DATASET`
+profile per disk, read by everyone as before and updated by `UFSROOT`, and the
+reload RAKF asks for:
+
+```
+ADDSD 'IBMUSER.TEST.UFS' UACC(READ)
+PERMIT 'IBMUSER.TEST.UFS' CLASS(DATASET) ID(UFSROOT) ACCESS(UPDATE)
+```
+
+Then `/S RAKFPROF` on the console (`RAKFPROF7 RAKF PROFILES UPDATED`); the
+mount then gives `UFSD060I MOUNTED`. Without the reload the profile is not
+active. A generic name with `**` was refused by RAKF's TSO parser, so each disk
+needs its own profile. The test scripts of UFSD that mount under `IBMUSER.*`
+need the same profiles; the image does not define them.
+
 **On a system with an older RAKF:** the same two traps apply to any system
 whose RAKF takes the group of a started task from `USERS` (RAKF 2.0.0 and
 later). Started-task users whose entry names a group without `READ` on
