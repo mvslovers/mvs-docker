@@ -520,8 +520,8 @@ def setup_rakf(herc):
 
     The group of the users is STARTED, not USER and not STCGROUP. Since
     RAKF the USERS entry of a started task decides its group (before,
-    the entry only had to exist), and FACILITY SVC244 is granted to ADMIN
-    and STCGROUP only in the image: in group USER HTTPD ends with HTTPD012E
+    the entry only had to exist), and FACILITY SVC244 gives no READ to group
+    USER, so in group USER HTTPD ends with HTTPD012E
     (no APF authorization) and FTPD runs on with APF SETUP FAILED RC=4.
     STCGROUP is no option, it holds ALTER on DATASET *. The base's PROFILES
     gives FACILITY SVC244 READ to STARTED (and to UFSROOT); the build edits

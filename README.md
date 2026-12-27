@@ -400,9 +400,9 @@ your own high-level qualifier, mounted read/write with
 `/F UFSD,MOUNT DSN=IBMUSER.TEST.UFS,PATH=/TEST,MODE=RW`, is refused: the
 console shows `RAKF000A UFSD,UFSD,DATASET,IBMUSER.TEST.UFS`, `IEC150I 913-38`
 and `UFSD043E CANNOT OPEN`. Other images let the same mount through. The way
-out, measured on this image with a disk of its own, is one discrete `DATASET`
-profile per disk, read by everyone as before and updated by `UFSROOT`, and the
-reload RAKF asks for:
+out, measured on this image with a disk of its own, is a `DATASET` profile
+that covers the disk, read by everyone as before and updated by `UFSROOT`, and
+the reload RAKF asks for:
 
 ```
 ADDSD 'IBMUSER.TEST.UFS' UACC(READ)
@@ -411,9 +411,11 @@ PERMIT 'IBMUSER.TEST.UFS' CLASS(DATASET) ID(UFSROOT) ACCESS(UPDATE)
 
 Then `/S RAKFPROF` on the console (`RAKFPROF7 RAKF PROFILES UPDATED`); the
 mount then gives `UFSD060I MOUNTED`. Without the reload the profile is not
-active. A generic name with `**` was refused by RAKF's TSO parser, so each disk
-needs its own profile. The test scripts of UFSD that mount under `IBMUSER.*`
-need the same profiles; the image does not define them.
+active. RAKF takes a generic name that ends in a single `*`: the profile
+`IBMUSER.J3239.*` covered two disks, both mounted read/write, and a disk outside
+that qualifier was refused. Only `**` is refused, by the TSO parser. The test
+scripts of UFSD that mount under `IBMUSER.*` need such profiles; the image does
+not define them.
 
 **On a system with an older RAKF:** the same two traps apply to any system
 whose RAKF takes the group of a started task from `USERS` (RAKF 2.0.0 and
