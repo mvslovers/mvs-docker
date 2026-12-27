@@ -29,7 +29,7 @@
 #
 # By default `up` and `status` print `export` lines for mbt 3's environment
 # target (MBT_TARGET_*, used by `--target env`), so
-#   eval "$(mvsce-target up --host mvsdev)"
+#   eval "$(mvsce-target up --host HOST)"
 #   eval "$(mvsce-target up)"                  # locally
 # makes the instance the current mbt target without touching any file.
 # `--port N` (repeatable) makes another guest port reachable and adds
