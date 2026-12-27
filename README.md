@@ -377,8 +377,9 @@ MVS. It then starts all three servers and **fails unless** the
 (`zosmf_full_version`) report the pinned versions,
 `/zosmf/restconsoles/v1/log` answers 401 without a login and 200 for
 `IBMUSER`, no server logs `RAKF0004`, `HTTPD004W`, `FTPD004W`, `HTTPD012E` or
-`APF SETUP FAILED` (FTPD's own refused probe user is the one expected
-`RAKF0004`), HTTPD logs `HTTPD002I AUTHORIZED BY`, an FTP login as `IBMUSER`
+`APF SETUP FAILED` (the refused reserved test users are the expected
+`RAKF0004` lines: `HTTPPRB` for HTTPD 4.5.1 and later, `?FTPDPRB` for FTPD),
+HTTPD logs `HTTPD002I AUTHORIZED BY`, an FTP login as `IBMUSER`
 succeeds, and one as `FTPD` is refused with `530 Not authorized for FTP access`
 (FTPAUTH; a wrong password gives `530 Login incorrect.` instead, and that is
 not accepted). A base with other levels,
@@ -454,8 +455,9 @@ listen backlog until then. The image raises the minimum to 10
 (measured and pinned down by ftpd,
 [ftpd#176](https://github.com/mvslovers/ftpd/issues/176)); CI checks
 that FTPD greets within 10 s of mvsMF answering. Passive
-mode answers with `127,0,0,1` (MVS/CE's `FTPDPRM0`), so data connections work
-inside the container only.
+mode answers with the container's own address (`PASVADR=ANY` in MVS/CE's
+`FTPDPRM0`), so data connections work from the Docker host as well; the
+passive ports 22000-22200 are not published.
 
 ### Disposable test instances: `mvsce-target`
 
