@@ -285,29 +285,36 @@ image. The link `mvsce-builder/mvsce-target` is gone. Use
 
 | Component | Version | Where |
 |-----------|---------|-------|
-| [MVS/CE](https://github.com/MVS-sysgen/sysgen) (`mainframed767/mvsce`) | 3.0.0 | base image |
+| [MVS/CE](https://github.com/MVS-sysgen/sysgen) (`mainframed767/mvsce`) | 4.1.2 (index digest `sha256:33263ddf…`) | base image |
 | [Hercules](https://github.com/SDL-Hercules-390/hyperion) (SDL-Hyperion, `develop`) | `7607b082de` (4.10.0.11799) | `/home/hercules/herctest/herc4x`, replacing MVS/CE's |
-| [UFSD](https://github.com/mvslovers/ufsd) | 1.4.0 | `MVSLOVER.UFSD.LOADLIB` |
-| [HTTPD](https://github.com/mvslovers/httpd) | 4.5.1 | `HTTPD.LINKLIB` |
-| [mvsMF](https://github.com/mvslovers/mvsmf) | 1.4.1 | `HTTPD.LINKLIB` |
-| [FTPD](https://github.com/mvslovers/ftpd) | 1.2.0 | `MVSLOVER.FTPD.LOADLIB` |
-| [RAKF](https://github.com/MVS-sysgen/RAKF) | 2.0.0 (TK5 Update 6 carries 2.1.1), replacing the older RAKF of the base image | `SYS1.LPALIB`, `SYS1.LINKLIB`, SMP4 FUNCTION `TRKF200` |
+| [UFSD](https://github.com/mvslovers/ufsd) | 1.5.2 | `UFSD.LINKLIB` (SMP) |
+| [HTTPD](https://github.com/mvslovers/httpd) | 4.5.1 | `HTTPD.LINKLIB` (SMP) |
+| [mvsMF](https://github.com/mvslovers/mvsmf) | 1.4.1 | `MVSMF.LINKLIB` (SMP), in the STEPLIB of the HTTPD procedure ahead of `HTTPD.LINKLIB` |
+| [FTPD](https://github.com/mvslovers/ftpd) | 1.3.4 | `FTPD.LINKLIB` (SMP) |
+| [RAKF](https://github.com/MVS-sysgen/RAKF) | 2.1.0 (`V2R1M0`), carried by the base image | `SYS1.LPALIB` (`ICHSFR00`), `SYS1.LINKLIB` (`ICHSEC00`) |
+
+The image installs none of these itself: UFSD, HTTPD, mvsMF and FTPD come
+from the base's SMP libraries, RAKF is the base's own. The four server levels
+are the expected values of the running banners, so a base with other levels
+fails the build.
 
 The versions are `ARG`s in `mvsce/Dockerfile`
-(`MVSCE_VERSION`, `HERCULES_REF`, `UFSD_VERSION`, `HTTPD_VERSION`,
-`MVSMF_VERSION`, `FTPD_VERSION`, `RAKF_VERSION`) and are recorded as image
+(`MVSCE_VERSION`, `MVSCE_DIGEST`, `HERCULES_REF`, `UFSD_VERSION`,
+`HTTPD_VERSION`, `MVSMF_VERSION`, `FTPD_VERSION`) and are recorded as image
 labels (`io.mvslovers.<component>.version`, `io.mvslovers.hercules.ref`).
 
-**Hercules is rebuilt, not taken from MVS/CE.** `mainframed767/mvsce:3.0.0`
-carries a Hercules from March 2026 (`g5081b9ea`) without the 3215-C console
-fix ([hyperion#889](https://github.com/SDL-Hercules-390/hyperion/pull/889)),
-which can hang the IPL, and without the X'75' TCP/IP fixes the servers rely
-on (#864, #870, #875, #885). A build stage on Debian trixie, MVS/CE's own
-runtime, builds Hyperion at `HERCULES_REF` with a portable `-O3` into the
-same prefix, so MVS/CE's `/mvs.sh` runs it unchanged. The build fails unless
-`hercules --version` names `HERCULES_REF` and every binary and module finds
-its libraries; the build-time IPL checks the running banner again. The
-stage goes away once `mainframed767/mvsce` itself carries a Hercules at or
+**Hercules is rebuilt, not taken from MVS/CE.** The Hercules of
+`mainframed767/mvsce:4.1.2` predates the 3215-C console fix
+([hyperion#889](https://github.com/SDL-Hercules-390/hyperion/pull/889)),
+which can hang the IPL, and the X'75' TCP/IP fixes the servers rely on
+(#864, #870, #875, #885, #895), and the PCI fix #907. On the amd64 host used
+for the measurements it also stops with "Illegal instruction" (exit 132).
+A build stage on Debian trixie, MVS/CE's own runtime, builds Hyperion at
+`HERCULES_REF` with a portable `-O3` into the same prefix, so MVS/CE's
+`/mvs.sh` runs it unchanged. The build fails unless `hercules --version`
+names `HERCULES_REF` and every binary and module finds its libraries; the
+build-time IPL checks the running banner again. The stage goes away once the
+base's Hercules starts on a generic x86-64 host and reports a Hercules at or
 after that commit.
 
 **A Hercules from a fork or branch:** `HERCULES_REPO` (default
@@ -323,93 +330,102 @@ docker build -t mvsce:fix mvsce \
   --build-arg HERCULES_REF=<sha>
 ```
 
-**RAKF 2.0.0 replaces the base image's RAKF.** `mainframed767/mvsce:3.0.0`
-ships an older RAKF that has the same FMID (`TRKF200`) and the same banner
-(`RAKF V2R0M0`) as 2.0.0, so neither an SMP return code nor the IPL banner
-says which one is installed. The build removes the old `TRKF200` from the SMP4
-inventory (`UCLIN DEL SYSMOD` on CDS and ACDS) and RECEIVEs, APPLYs and
-ACCEPTs the function from the XMIT in `TK5INST.zip` of the
-[v2.0.0 release](https://github.com/MVS-sysgen/RAKF/releases/tag/v2.0.0).
-TK5 Update 6 carries RAKF 2.1.1; this image keeps 2.0.0. The package is
-fetched with `ADD --checksum` and
-pinned (`RAKF_ZIP_SHA256`; Docker rejects a different file), so no binary is
-checked in. It lacks the macro `IEZCTGPL`, which TK5 has in `SYS1.MACLIB` and
-MVS/CE does not, so the build adds the one of the same tag
-(`RAKF_IEZCTGPL_SHA256`) to `RAKF.MACLIB` first; without it the `RACIND`
-assembly ends RC 12. The control tables `SYS1.SECURE.CNTL` and the shadow
-file are kept (`INITTBLS`/`INITSHAD` do not run).
+**RAKF is the base's, and this image does not replace it.** MVS/CE 4.1.2
+carries RAKF 2.1.0 (`V2R1M0`): `ICHSFR00` in `SYS1.LPALIB`, the class
+descriptor table `ICHSEC00` in `SYS1.LINKLIB`, and the started-task users
+`FTPD` and `HTTPD` with the facilities `FTPAUTH`, `SVC244` and
+`MVSMF.CONSOLE`. The build installs no RAKF and changes no `PROFILES` record.
+It sets a random password on `FTPD` and `HTTPD` with `ALTUSER`, which nobody
+keeps (both sign on without one). `ALTUSER` writes the password hash into the
+`USERS` record; RAKF 2.1.0 has no `SYS1.SECURE.SHADOW`. The new passwords are
+active only after `S RAKFUSER`, which the build runs before its checks, and it
+checks what the base has (below).
+Earlier levels of this image installed RAKF 2.0.0 over the base's older RAKF;
+4.1.2 does not.
 
-The new `ICHSFR00` is in `SYS1.LPALIB`, so it takes an IPL with CLPA. The
-build therefore runs two Hercules sessions: the first installs RAKF and puts
-`CLPA` into `SYS1.PARMLIB(IEASYS00)`; after the CLPA IPL the second takes it
-out again and does everything below. The PLPA that the CLPA IPL built stays on
-the page data set, so the image starts quickly as before (no CLPA at each
-start); a container from the image has RAKF 2.0.0 in storage right after its
-normal IPL.
+MVS/CE 4.1.2 installs UFSD, HTTPD, mvsMF and FTPD through SMP, with their
+procedures, parmlib members and UFS disks, but does not start them. The build
+installs nothing into them. It changes only what starts them at IPL and what
+is needed to check them:
 
-MVS/CE 3.0.0 already installs UFSD, HTTPD, mvsMF and FTPD through MVP, but
-does not start them, and its MVP packages predate fixes mvsMF depends on (e.g. listing
-the spool of a job with many steps,
-[mvsmf#374](https://github.com/mvslovers/mvsmf/issues/374)). The build keeps
-everything MVP set up (procedures, `UFSDPRM0`, `FTPDPRM0`, the UFS disks) and
-only:
-
-- replaces the modules in the three load libraries with the pinned releases,
 - writes `SYS2.PARMLIB(HTTPPRM0)` with the z/OSMF routes as mvsMF documents
   them (`/zosmf/*` is `AUTH=TOKEN`),
-- rewrites `SYS2.PROCLIB(FTPD)` with the `HASPACE1` DD that FTPD's JES
-  interface needs (MVP's procedure has only `HASPCKPT`),
-- sets up RAKF for the two servers that drop from `STC` to an identity of
-  their own at startup, as
-  [FTPD_RAKF_SETUP.md](https://github.com/mvslovers/ftpd/blob/v1.2.0/docs/FTPD_RAKF_SETUP.md)
-  and httpd's `docs/installation.md` (section 8) describe: the users `FTPD`
-  and `HTTPD` (group `STARTED`, no operations authority, random passwords
-  nobody keeps) and the facility `FTPAUTH`, granted to the `ADMIN` group
-  only, so `IBMUSER` and `MVSCE01` may use FTP while `MVSCE02` and `FTPD`
-  itself get `530 Not authorized for FTP access`. **The group is
-  `STARTED`, not `USER` and not `STCGROUP`:** since RAKF 2.0.0 the `USERS`
-  entry of a started task decides its group, and `FACILITY SVC244` needs
-  `READ` for it. In group `USER`, HTTPD stops with `HTTPD012E ... APF
-  AUTHORIZATION` and FTPD runs on with `APF SETUP FAILED RC=4`. `STCGROUP`
-  has `SVC244` too, but also `ALTER` on all data sets, which neither server
-  should run with; so the build adds `FACILITY SVC244 ... STARTED READ` to
-  `SYS1.SECURE.CNTL(PROFILES)` (RAKF 2.0.0's own sample does the same), and
-  `STARTED` gets nothing else. Also new in
-  2.0.0: `ADDUSER`, `PERMIT` and the other RAKF commands need the `SPECIAL`
-  authority (column 30 of `USERS`), which MVS/CE's `IBMUSER` and `MVSCE01`
-  lack, so the build sets the flag on their lines (`Y Y`) and on no
-  other user's; it fails if either of the two is missing,
-- adds `S UFSD` / `S HTTPD` / `S FTPD` to `SYS1.PARMLIB(COMMND00)`.
+- adds `S UFSD` / `S HTTPD` / `S FTPD` to `SYS1.PARMLIB(COMMND00)`, so the
+  servers start with the IPL,
+- raises the minimum MPL of domain 1 from 1 to 10 in
+  `SYS1.PARMLIB(IEAIPS00)` (see [Usage](#usage)),
+- adds `P FTPD` / `P HTTPD` / `P UFSD` to MVS/CE's `SCRIPTS/SHUTDOWN.RC`
+  (see [Inside the image](#inside-the-image)).
 
-**No JESSPOOL profile is defined.** mvsMF 1.4.0 shows a user only its own
-jobs unless a profile of the RAKF class `JESSPOOL` says otherwise, and the
-image leaves the class empty. The FTPD and mvsMF suites that test the class
-expect that: FTPD's test 18 stops on any `JESSPOOL` line in `PROFILES` and
-creates its own profiles on a clean container.
+The servers that switch from `STC` to an identity of their own at startup
+need their users in group `STARTED`. RAKF takes the group of a started task
+from its `USERS` entry, and `FACILITY SVC244` needs `READ` for that group. In
+group `USER`, HTTPD stops with `HTTPD012E ... APF AUTHORIZATION` and FTPD runs
+on with `APF SETUP FAILED RC=4`. `STCGROUP` has `SVC244` too, but also `ALTER`
+on all data sets, which neither server should run with. The base's `USERS`
+has `FTPD` and `HTTPD` in `STARTED`, as ftpd's `docs/FTPD_RAKF_SETUP.md` and
+httpd's `docs/installation.md` (section 8) describe. `IBMUSER` and `MVSCE01`
+carry the `SPECIAL` flag, which `ADDUSER`, `PERMIT` and the other RAKF
+commands need; the build checks that, and fails if either lacks it.
 
 It checks RAKF by content, not by return code, and **fails unless** the
-installed `ICHSFR00` has the text `UNDEFINED CLASS` / `RAKF0012` and the
-class descriptor table in `ICHSEC00` has the entry `JESSPOOL`, and the same
-two are found in the storage of the CLPA-IPLed system. It then starts all
-three servers and **fails unless** the `UFSD000I`/`HTTPD000I`/
-`FTPD000I` banners and `/zosmf/info` (`zosmf_full_version`) report the pinned versions,
-`/zosmf/restconsoles/v1/log` answers 401 without a login and 200 for `IBMUSER`,
-neither server logs `RAKF0004`, `HTTPD004W`, `FTPD004W`, `HTTPD012E` or
-`APF SETUP FAILED`, HTTPD logs `HTTPD002I AUTHORIZED BY`, FTPD
-`FTPD004I STC IDENTITY SET TO FTPD/USER`, `FTPD001I READY` follows, an FTP
-login as `IBMUSER` succeeds and one as `FTPD` is refused, so a build that
-installed nothing cannot be published as the new level. The build jobs print
-to `printers/prt00e.txt` (MSGCLASS A); a failed build shows its tail, a good
-one empties it.
+installed `ICHSFR00` has the text `UNDEFINED CLASS` / `RAKF0012`, the class
+descriptor table `ICHSEC00` has the entry `JESSPOOL` and names the level
+`RAKF V2R1M0`, and the same content is found in the storage of the running
+MVS. It then starts all three servers and **fails unless** the
+`UFSD000I`, `HTTPD000I` and `FTPD000I` banners and `/zosmf/info`
+(`zosmf_full_version`) report the pinned versions,
+`/zosmf/restconsoles/v1/log` answers 401 without a login and 200 for
+`IBMUSER`, no server logs `RAKF0004`, `HTTPD004W`, `FTPD004W`, `HTTPD012E` or
+`APF SETUP FAILED` (the refused reserved test users are the expected
+`RAKF0004` lines: `HTTPPRB` for HTTPD 4.5.1 and later, `?FTPDPRB` for FTPD),
+HTTPD logs `HTTPD002I AUTHORIZED BY`, an FTP login as `IBMUSER`
+succeeds, and one as `FTPD` is refused with `530 Not authorized for FTP access`
+(FTPAUTH; a wrong password gives `530 Login incorrect.` instead, and that is
+not accepted). A base with other levels,
+or one without the set-up above, therefore fails the build instead of being
+published as this image. The build jobs print to `printers/prt00e.txt`
+(MSGCLASS A); a failed build shows its tail, a good one empties it.
 
-**On a system with an older RAKF:** the same two traps apply to anything
-that upgrades RAKF to 2.0.0 and keeps its `USERS` table. Started-task users
-whose entry names a group without `READ` on `FACILITY SVC244` lose it (and
-with it APF authorization of HTTPD and FTPD). Give them a dedicated group
-with only that permission (RAKF's own sample uses `STARTED`), not `STCGROUP`
-or `ADMIN`, which hold far more. Administrators
-without the `SPECIAL` flag can no longer use `ADDUSER` and its siblings.
-Fix the `USERS` lines, then `S RAKFUSER`.
+**The base defines `JESSPOOL` profiles.** Its `PROFILES` has the class
+`JESSPOOL` with `ADMIN` at `UPDATE`, which earlier levels of this image did
+not have: they left the class empty. The image does not change them. The FTPD
+suite's test 18 (JES spool authorization) stops on any `JESSPOOL` line in
+`PROFILES` and is skipped on this image, because its gate expects RAKF 2.0.0.
+
+**UFSD mounts its own disks only where RAKF allows it.** UFSD runs as `UFSD`
+in group `UFSROOT`. The base's `PROFILES` gives `DATASET *` `READ` to every
+group; `UPDATE` exists for `HTTPD.WEBROOT.UFS` and the three `*.UFSHOME` data
+sets, and `ALTER` is held by `ADMIN` and `STCGROUP` only. So a UFS disk under
+your own high-level qualifier, mounted read/write with
+`/F UFSD,MOUNT DSN=IBMUSER.TEST.UFS,PATH=/TEST,MODE=RW`, is refused: the
+console shows `RAKF000A UFSD,UFSD,DATASET,IBMUSER.TEST.UFS`, `IEC150I 913-38`
+and `UFSD043E CANNOT OPEN`. Other images let the same mount through. The way
+out, measured on this image with a disk of its own, is a `DATASET` profile
+that covers the disk, read by everyone as before and updated by `UFSROOT`, and
+the reload RAKF asks for:
+
+```
+ADDSD 'IBMUSER.TEST.UFS' UACC(READ)
+PERMIT 'IBMUSER.TEST.UFS' CLASS(DATASET) ID(UFSROOT) ACCESS(UPDATE)
+```
+
+Then `/S RAKFPROF` on the console (`RAKFPROF7 RAKF PROFILES UPDATED`); the
+mount then gives `UFSD060I MOUNTED`. Without the reload the profile is not
+active. RAKF takes a generic name that ends in a single `*`: the profile
+`IBMUSER.J3239.*` covered two disks, both mounted read/write, and a disk outside
+that qualifier was refused. Only `**` is refused, by the TSO parser. The test
+scripts of UFSD that mount under `IBMUSER.*` need such profiles; the image does
+not define them.
+
+**On a system with an older RAKF:** the same two traps apply to any system
+whose RAKF takes the group of a started task from `USERS` (RAKF 2.0.0 and
+later). Started-task users whose entry names a group without `READ` on
+`FACILITY SVC244` lose it (and with it APF authorization of HTTPD and FTPD).
+Give them a dedicated group with only that permission (RAKF's own sample uses
+`STARTED`), not `STCGROUP` or `ADMIN`, which hold far more. Administrators
+without the `SPECIAL` flag can no longer use `ADDUSER` and its siblings. Fix
+the `USERS` lines, then `S RAKFUSER`.
 
 ### Usage
 
@@ -439,8 +455,9 @@ listen backlog until then. The image raises the minimum to 10
 (measured and pinned down by ftpd,
 [ftpd#176](https://github.com/mvslovers/ftpd/issues/176)); CI checks
 that FTPD greets within 10 s of mvsMF answering. Passive
-mode answers with `127,0,0,1` (MVS/CE's `FTPDPRM0`), so data connections work
-inside the container only.
+mode answers with the container's own address (`PASVADR=ANY` in MVS/CE's
+`FTPDPRM0`), so data connections work from the Docker host as well; the
+passive ports 22000-22200 are not published.
 
 ### Disposable test instances: `mvsce-target`
 
@@ -462,10 +479,10 @@ prints the same target either way:
 `MVSCE_TARGET_RUNTIME=docker|container` forces the local runtime.
 
 ```bash
-eval "$(mvsce/mvsce-target up --host mvsdev)"   # or: up (locally); --dist tk5 for TK5
+eval "$(mvsce/mvsce-target up --host HOST)"   # or: up (locally); --dist tk5 for TK5
 mbt target ping env --tso --wait 60     # TSO is up ~1.5 s after mvsMF
 mbt test --mvs --target env
-mvsce/mvsce-target down "$MVSCE_TARGET_NAME" --host mvsdev
+mvsce/mvsce-target down "$MVSCE_TARGET_NAME" --host HOST
 ```
 
 | Command | Does |
@@ -534,7 +551,7 @@ an Apple M2 Pro Mac with 16 GB and 10 cores: `up` returns after about 6 s
 512M the guest still reports about 500 MB available; four
 instances started in parallel took 7–8 s and moved the host's free memory
 from 19 % to 17 %, but each idle instance used about half a core (218 % of
-one core for four), against 8–10 % per container under Docker on mvsdev.
+one core for four), against 8–10 % per container under Docker on a Linux host.
 
 Under Docker each instance runs with `--cpu-shares 2`, the lowest weight
 (`MVSCE_TARGET_CPU_SHARES`), to lean a contended CPU towards other work
@@ -542,7 +559,7 @@ on the host. That buys less than the weight suggests: with systemd's
 cgroup v2 the containers sit in `system.slice`, while processes started
 from a login or tmux session sit in `user.slice`, and the two slices split
 a contended host half and half whatever the containers' weight. Measured
-on mvsdev (4 cores), three CPU-bound loops in a container against three
+on a 4-core Linux host, three CPU-bound loops in a container against three
 in a login session, 10 s each, two runs: at weight 1024 the container got
 1.82 and 1.83 cores and the session 1.60 and 1.56; at weight 2 the
 container got 1.39 and 1.62 and the session 1.94 and 1.80. So the low
@@ -824,7 +841,9 @@ of the promotion and, if `keep_as` is given, under that name as well:
 `mvsce:rakf-1` is the last image with the old RAKF, the red side of a
 red/green test against RAKF 2.0.0
 (`MVSCE_TARGET_IMAGE=ghcr.io/mvslovers/mvsce:rakf-1 mvsce-target up`).
-`make` builds and tests locally:
+A pull request that changes `mvsce/` builds and checks the image as well and
+keeps its amd64 test image as a workflow artifact for three days; nothing is
+pushed. `make` builds and tests locally:
 
 ```bash
 # Build all images
