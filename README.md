@@ -335,11 +335,15 @@ carries RAKF 2.1.0 (`V2R1M0`): `ICHSFR00` in `SYS1.LPALIB`, the class
 descriptor table `ICHSEC00` in `SYS1.LINKLIB`, and the started-task users
 `FTPD` and `HTTPD` with the facilities `FTPAUTH`, `SVC244` and
 `MVSMF.CONSOLE`. The build installs no RAKF and changes no `PROFILES` record.
-It sets a random password on `FTPD` and `HTTPD` with `ALTUSER`, which nobody
-keeps (both sign on without one). `ALTUSER` writes the password hash into the
-`USERS` record; RAKF 2.1.0 has no `SYS1.SECURE.SHADOW`. The new passwords are
-active only after `S RAKFUSER`, which the build runs before its checks, and it
-checks what the base has (below).
+It sets a random password on `FTPD` and `HTTPD` with `ALTUSER`; both servers
+sign on without one. `ALTUSER` writes the password hash into the `USERS`
+record; RAKF 2.1.0 has no `SYS1.SECURE.SHADOW`. Once MVS is down, the build
+puts the JES2 state back to what it was before the first IPL and then checks
+the finished image: neither generated password may be in any file of it (in
+EBCDIC or ASCII), `SYS2.PARMLIB(HTTPPRM0)` must hold the cards the build
+writes, and the `FTPD` and `HTTPD` RAKF records must carry their hashes. The
+new passwords are active only after `S RAKFUSER`, which the build runs before
+its checks, and it checks what the base has (below).
 Earlier levels of this image installed RAKF 2.0.0 over the base's older RAKF;
 4.1.2 does not.
 

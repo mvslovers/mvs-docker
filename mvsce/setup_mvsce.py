@@ -56,14 +56,23 @@ The build runs in one Hercules session, the IPL of the base image.
 The jobs print their output (MSGCLASS=A) to printers/prt00e.txt, whose
 tail a failed build shows; the file is emptied at the end.
 
+After MVS is down the JES2 state goes back to what it was before the first
+IPL. Then the finished image is checked: the two generated passwords must not
+be in any file of it (EBCDIC and ASCII), SYS2.PARMLIB(HTTPPRM0) must hold the
+card images written here, and the two servers' RAKF records must carry their
+password hashes. The build fails if one of these does not hold.
+
 Run from /MVSCE with the DASDs at DASD/*.
 """
 import base64
 import ftplib
+import hashlib
 import json
+import mmap
 import os
 import re
 import secrets
+import shutil
 import socket
 import string
 import subprocess
@@ -87,6 +96,26 @@ PASSWORD = 'SYS1'
 
 LOGFILE = '/tmp/hercules-build.log'    # set per Hercules session
 PRINTER = '/MVSCE/printers/prt00e.txt'    # JES2 PRINTER1, class A
+
+DASD_DIR = '/MVSCE/DASD'
+# The JES2 volumes, copied before the first IPL and put back after the build
+# (restore_jes2_volumes). Both copies come from the same moment, so the
+# checkpoint still matches the JES2 data it describes.
+JES2_VOLUMES = ['spool1.3350', 'mvs000.3350']
+JES2_BACKUP = '/tmp/jes2-before-build'
+RESTORE_DIR = '/tmp/restore-jes2'
+SCAN_DIR = '/tmp/scan-dasd'
+# The JES2 checkpoint data set. On the checkpoint volume only its tracks go
+# back: the rest of that volume (PARMLIB, RAKF) keeps what the build wrote.
+CKPT_DSN = 'SYS1.HASPCKPT'
+CKD_HEADER = 512      # bytes before the first track of a plain CKD file
+# A string that must be found on each decompressed JES2 volume: if the scan
+# cannot read it, the scan is blind and the build fails.
+JES2_CANARY = {'spool1.3350': 'SYS1.HASPACE', 'mvs000.3350': 'SYS1.HASPCKPT'}
+# The RAKF record of a started task: name, the flag 1, the group STARTED. The
+# password hash sits in the columns after the flags (0-based 30 to 65); a
+# record without a hash has zeros there.
+RAKF_HASH_COLS = (30, 66)
 
 # The z/OSMF routes as mvsMF documents them (docs/installation.md, "Register
 # the routes"). First match wins, so the specific routes precede /zosmf/*.
@@ -542,7 +571,8 @@ def setup_rakf(herc):
     (RAKFUIDS2), so USERS is not written here.
 
     Both sign on with PASSCHK=NO and never use the password, so it is
-    random and not kept. FTPAUTH is granted to ADMIN and USER (READ), not
+    random and not kept. check_no_passwords checks that neither password is
+    in the finished image. FTPAUTH is granted to ADMIN and USER (READ), not
     to STARTED, so the FTPD user itself cannot log in over FTP. One step per
     user, so each ALTUSER has a condition code of its own. ALTUSER changes
     the table on disk only; the new passwords are active after S RAKFUSER,
@@ -668,7 +698,7 @@ EXIT 0
         fail(herc, 'the base image lacks a facility profile the servers need '
                    '(FTPAUTH, SVC244, MVSMF.CONSOLE)')
     log('  facility profiles FTPAUTH, SVC244 and MVSMF.CONSOLE are in the base image')
-    return pws['FTPD']
+    return pws
 
 
 def check_identity(herc, name, since, ready):
@@ -887,6 +917,283 @@ def start_hercules(session):
     return herc
 
 
+def save_jes2_volumes():
+    """Copy the JES2 volumes as they are before MVS is first IPLed."""
+    os.makedirs(JES2_BACKUP, exist_ok=True)
+    for name in JES2_VOLUMES:
+        shutil.copy2(os.path.join(DASD_DIR, name), os.path.join(JES2_BACKUP, name))
+    log(f'Saved the JES2 volumes {", ".join(JES2_VOLUMES)}')
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def ckd_geometry(path):
+    """(heads, track length) of a plain CKD file, from its header."""
+    with open(path, 'rb') as f:
+        hdr = f.read(CKD_HEADER)
+    if hdr[:8] != b'CKD_P370':
+        log(f'ERROR: {path} is not a plain CKD file')
+        sys.exit(1)
+    return int.from_bytes(hdr[8:12], 'little'), int.from_bytes(hdr[12:16], 'little')
+
+
+def track_used(track):
+    """A track up to its end-of-track marker, the part the channel reads.
+
+    The records follow the 5-byte track header, each with an 8-byte count
+    field (KL at byte 5, DL at bytes 6 and 7). Hercules does not keep the
+    bytes behind the marker when it packs a track, so a comparison of whole
+    tracks would fail for bytes nothing reads. A track without a marker is
+    compared whole.
+    """
+    pos = 5
+    while pos + 8 <= len(track):
+        if track[pos:pos + 4] == b'\xff\xff\xff\xff':
+            return track[:pos + 4]
+        pos += 8 + track[pos + 5] + 256 * track[pos + 6] + track[pos + 7]
+    return track
+
+
+def checkpoint_tracks(path):
+    """The tracks (first, last) of SYS1.HASPCKPT on a plain CKD file.
+
+    The data set's format 1 label is in the VTOC: its key is the data set
+    name padded to 44 bytes, its data starts 44 bytes later with the format
+    id '1', and its extents start at byte 105 of the 140-byte label. An
+    extent is type, sequence, lower CC, lower HH, upper CC, upper HH.
+    """
+    heads, trklen = ckd_geometry(path)
+    total = (os.path.getsize(path) - CKD_HEADER) // trklen
+    key = CKPT_DSN.encode('cp037').ljust(44, b'\x40')
+    with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+        labels = []
+        pos = mm.find(key)
+        while pos >= 0:
+            if mm[pos + 44:pos + 45] == b'\xf1':
+                labels.append(pos)
+            pos = mm.find(key, pos + 1)
+        if len(labels) != 1:
+            log(f'ERROR: {len(labels)} format 1 labels of {CKPT_DSN} in {path}, expected 1')
+            sys.exit(1)
+        tracks = []
+        for i in range(3):
+            ext = mm[labels[0] + 105 + 10 * i:labels[0] + 115 + 10 * i]
+            if ext[0] == 0:
+                break
+            first = int.from_bytes(ext[2:4], 'big') * heads + int.from_bytes(ext[4:6], 'big')
+            last = int.from_bytes(ext[6:8], 'big') * heads + int.from_bytes(ext[8:10], 'big')
+            if first > last or last >= total:
+                log(f'ERROR: an extent of {CKPT_DSN} in {path} is outside the volume')
+                sys.exit(1)
+            tracks.append((first, last))
+    if not tracks:
+        log(f'ERROR: {CKPT_DSN} has no extent in {path}')
+        sys.exit(1)
+    return tracks
+
+
+def restore_spool(name):
+    """Put a volume back from its copy, whole, and compare the copy by hash."""
+    src = os.path.join(JES2_BACKUP, name)
+    dst = os.path.join(DASD_DIR, name)
+    shutil.copyfile(src, dst)
+    if sha256(src) != sha256(dst):
+        log(f'ERROR: {name} differs from its copy after the restore')
+        sys.exit(1)
+    log(f'Restored {name} to its state before the build')
+
+
+def restore_checkpoint(name):
+    """Put back the tracks of SYS1.HASPCKPT on the checkpoint volume.
+
+    The rest of the volume keeps the build's changes (SYS2.PARMLIB and the
+    RAKF data sets). The tracks come from the copy of before the first IPL;
+    the file is rewritten compressed and read back to verify it.
+    """
+    shutil.rmtree(RESTORE_DIR, ignore_errors=True)
+    os.makedirs(RESTORE_DIR)
+    base = os.path.join(RESTORE_DIR, 'base.ckd')
+    cur = os.path.join(RESTORE_DIR, 'current.ckd')
+    out = os.path.join(RESTORE_DIR, 'restored.cckd')
+    back = os.path.join(RESTORE_DIR, 'back.ckd')
+    decompressed(os.path.join(JES2_BACKUP, name), base)
+    decompressed(os.path.join(DASD_DIR, name), cur)
+    tracks = checkpoint_tracks(base)
+    if tracks != checkpoint_tracks(cur):
+        log(f'ERROR: {CKPT_DSN} is at other tracks in the build than before it')
+        sys.exit(1)
+    heads, trklen = ckd_geometry(base)
+    if ckd_geometry(cur) != (heads, trklen):
+        log(f'ERROR: {name} has another geometry than its copy')
+        sys.exit(1)
+    count = 0
+    with open(base, 'rb') as b, open(cur, 'r+b') as c:
+        for first, last in tracks:
+            for t in range(first, last + 1):
+                off = CKD_HEADER + t * trklen
+                b.seek(off)
+                data = b.read(trklen)
+                if len(data) != trklen:
+                    log(f'ERROR: short read of track {t} in the copy of {name}')
+                    sys.exit(1)
+                c.seek(off)
+                c.write(data)
+                count += 1
+    subprocess.run(['ckd2cckd', '-q', '-r', cur, out], check=True)
+    decompressed(out, back)
+    with open(base, 'rb') as b, open(back, 'rb') as r, open(cur, 'rb') as c:
+        for t in range((os.path.getsize(cur) - CKD_HEADER) // trklen):
+            off = CKD_HEADER + t * trklen
+            for other in (r, c, b):
+                other.seek(off)
+            ours = track_used(r.read(trklen))
+            if ours != track_used(c.read(trklen)):
+                log(f'ERROR: track {t} of {name} is not what was written')
+                sys.exit(1)
+            if any(first <= t <= last for first, last in tracks):
+                if ours != track_used(b.read(trklen)):
+                    log(f'ERROR: track {t} of {name} is not the copy of before the build')
+                    sys.exit(1)
+    shutil.copyfile(out, os.path.join(DASD_DIR, name))
+    shutil.rmtree(RESTORE_DIR)
+    log(f'Restored the {CKPT_DSN} tracks ({count} of {name}) to their state before the build')
+
+
+def restore_jes2_volumes():
+    """Put the JES2 state back as it was before the build (MVS is down).
+
+    The spool goes back whole. On the checkpoint volume only the tracks of
+    the checkpoint data set go back, so the checkpoint describes the spool
+    from the copy. Then the copies are removed.
+    """
+    restore_spool('spool1.3350')
+    restore_checkpoint('mvs000.3350')
+    shutil.rmtree(JES2_BACKUP)
+    log('The JES2 state is back to what it was before the first IPL')
+
+
+def decompressed(src, dst):
+    """Write a plain copy of a DASD file to dst (cckd2ckd for compressed ones)."""
+    with open(src, 'rb') as f:
+        head = f.read(8)
+    if head == b'CKD_C370':
+        subprocess.run(['cckd2ckd', '-q', src, dst], check=True)
+    elif head == b'CKD_P370':
+        shutil.copyfile(src, dst)
+    else:
+        log(f'ERROR: {src} is neither a CKD nor a compressed CKD file')
+        sys.exit(1)
+
+
+def scan_file(path, needles):
+    """The needles found in the file (their names only, never the values)."""
+    overlap = max(len(n) for n in needles) - 1
+    found = set()
+    tail = b''
+    with open(path, 'rb') as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            data = tail + chunk
+            for label, needle in needles.items():
+                if needle in data:
+                    found.add(label)
+            tail = data[-overlap:] if overlap else b''
+    return found
+
+
+def check_no_passwords(pws):
+    """Fail the build if a generated password is in any file of the image.
+
+    The DASD files are read decompressed (they are CCKD); everything else
+    as it is. The file names are logged, the passwords never.
+    """
+    needles = {}
+    for user, pw in pws.items():
+        needles[f'{user} EBCDIC'] = pw.encode('cp037')
+        needles[f'{user} ASCII'] = pw.encode('ascii')
+    os.makedirs(SCAN_DIR, exist_ok=True)
+    hits = []
+    for name in sorted(os.listdir(DASD_DIR)):
+        src = os.path.join(DASD_DIR, name)
+        dst = os.path.join(SCAN_DIR, name)
+        decompressed(src, dst)
+        if name in JES2_CANARY:
+            if JES2_CANARY[name].encode('cp037') not in open(dst, 'rb').read():
+                log(f'ERROR: {JES2_CANARY[name]} not found on {name}; the scan cannot read it')
+                sys.exit(1)
+        for label in scan_file(dst, needles):
+            hits.append(f'{src}: {label}')
+        os.remove(dst)
+    os.rmdir(SCAN_DIR)
+    skip = {'/proc', '/sys', '/dev', DASD_DIR}
+    for top, dirs, files in os.walk('/'):
+        dirs[:] = [d for d in dirs if os.path.join(top, d) not in skip]
+        for name in files:
+            path = os.path.join(top, name)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            for label in scan_file(path, needles):
+                hits.append(f'{path}: {label}')
+    if hits:
+        for hit in hits:
+            log(f'ERROR: a generated password is in {hit}')
+        sys.exit(1)
+    log(f'No generated password in any file of the image ({len(needles)} forms checked)')
+
+
+def check_mvs000_config():
+    """Fail the build if the finished checkpoint volume lacks the build's changes.
+
+    Read from the decompressed volume: every card of SYS2.PARMLIB(HTTPPRM0)
+    as written here (80-byte card images), and for FTPD and HTTPD a RAKF
+    record in SYS1.SECURE.CNTL(USERS) with a password hash. The restore of
+    the checkpoint must not take either away.
+    """
+    os.makedirs(SCAN_DIR, exist_ok=True)
+    plain = os.path.join(SCAN_DIR, 'mvs000.ckd')
+    decompressed(os.path.join(DASD_DIR, 'mvs000.3350'), plain)
+    failed = False
+    with open(plain, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+        for line in HTTPPRM0.splitlines():
+            if not line.strip():
+                continue
+            if len(line) > 80:
+                log('ERROR: a HTTPPRM0 card is longer than 80 columns')
+                sys.exit(1)
+            if mm.find(line.ljust(80).encode('cp037')) < 0:
+                log(f'ERROR: SYS2.PARMLIB(HTTPPRM0) lacks the card {line.split("=")[0].strip()!r}')
+                failed = True
+        lo, hi = RAKF_HASH_COLS
+        for user in ('FTPD', 'HTTPD'):
+            prefix = (user.ljust(8) + '1' + 'STARTED').encode('cp037')
+            seen = hashed = 0
+            pos = mm.find(prefix)
+            while pos >= 0:
+                seen += 1
+                if any(b not in (0x00, 0x40) for b in mm[pos + lo:pos + hi]):
+                    hashed += 1
+                pos = mm.find(prefix, pos + 1)
+            if not seen:
+                log(f'ERROR: no RAKF record of {user} in the image')
+                sys.exit(1)
+            if not hashed:
+                log(f'ERROR: the RAKF record of {user} has no password hash')
+                failed = True
+    os.remove(plain)
+    os.rmdir(SCAN_DIR)
+    if failed:
+        sys.exit(1)
+    log('HTTPPRM0 and the password hashes of FTPD and HTTPD are in the image')
+
+
 def purge_spool(herc):
     log('Purging the spool...')
     console(herc, 'PURGESPL', '$PS1-9999', '$PT1-9999', '$PJ1-9999')
@@ -938,6 +1245,7 @@ def main():
     START_TIME = time.time()
 
     patch_shutdown_rc()
+    save_jes2_volumes()
 
     # The base image carries its own RAKF (not installed here). Its content
     # is read from the system and checked against the facts the checks
@@ -949,7 +1257,7 @@ def main():
     write_httpprm0(herc)
     add_autostart(herc)
     raise_dmn1_mpl(herc)
-    ftpd_pw = setup_rakf(herc)
+    pws = setup_rakf(herc)
 
     start_stc(herc, 'UFSD', 'UFSD000I', os.environ.get('UFSD_VERSION'))
     since = len(read_log())
@@ -959,7 +1267,7 @@ def main():
     check_console_route(herc)
     since = len(read_log())
     start_stc(herc, 'FTPD', 'FTPD000I', os.environ.get('FTPD_VERSION'))
-    check_ftpd(herc, os.environ.get('FTPD_VERSION'), since, ftpd_pw)
+    check_ftpd(herc, os.environ.get('FTPD_VERSION'), since, pws['FTPD'])
 
     # The servers stay up: SHUTFAST has to stop them (patch_shutdown_rc).
     purge_spool(herc)
@@ -968,6 +1276,12 @@ def main():
     # the printed job output (and the ALTUSER card) stays out of the image
     for name in os.listdir(os.path.dirname(PRINTER)):
         open(os.path.join(os.path.dirname(PRINTER), name), 'w').close()
+
+    # MVS is down: the JES2 state goes back, then the finished image is
+    # checked for the generated passwords and for the build's own changes
+    restore_jes2_volumes()
+    check_no_passwords(pws)
+    check_mvs000_config()
 
     log('Done: UFSD, HTTPD, mvsMF and FTPD checked and set to autostart; RAKF from the base image.')
 
